@@ -1,0 +1,483 @@
+package app.vex.pet
+
+import android.Manifest
+import android.app.Activity
+import android.app.AlertDialog
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.content.res.Configuration
+import android.graphics.Color
+import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
+import android.net.Uri
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.provider.Settings
+import android.text.InputType
+import android.view.Gravity
+import android.view.View
+import android.view.ViewGroup
+import android.view.inputmethod.EditorInfo
+import android.widget.Button
+import android.widget.EditText
+import android.widget.FrameLayout
+import android.widget.ImageView
+import android.widget.LinearLayout
+import android.widget.ProgressBar
+import android.widget.ScrollView
+import android.widget.TextView
+import android.widget.Toast
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.MainScope
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+/** Care screen: stats, chat, notes, TALK, settings. Works on the cover screen and main screen. */
+class MainActivity : Activity() {
+    companion object {
+        const val EXTRA_TALK = "talk"
+        private const val REQ_MIC = 11
+        private const val REQ_NOTIF = 12
+        private const val REQ_RESTORE = 21
+        val GREEN = Color.rgb(0x33, 0xFF, 0x66)
+        val HOT = Color.rgb(0xB6, 0xFF, 0x3D)
+        val DIM = Color.rgb(0x1E, 0x7A, 0x3A)
+    }
+
+    private val scope = MainScope()
+    private val app get() = VexApp.of(this)
+    private val store get() = app.store
+    private lateinit var vault: KeyVault
+    private lateinit var backups: BackupManager
+    private lateinit var sprites: Sprites
+    private lateinit var voice: VoiceController
+    private val handler = Handler(Looper.getMainLooper())
+
+    private lateinit var spriteView: ImageView
+    private lateinit var title: TextView
+    private lateinit var statLine: TextView
+    private lateinit var bars: LinearLayout
+    private val barViews = mutableMapOf<String, ProgressBar>()
+    private lateinit var chatScroll: ScrollView
+    private lateinit var chatText: TextView
+    private lateinit var notesText: TextView
+    private lateinit var notesPane: View
+    private lateinit var morePane: View
+    private lateinit var brainText: TextView
+    private lateinit var input: EditText
+    private lateinit var sayBtn: Button
+    private lateinit var talkBtn: Button
+    private lateinit var heard: TextView
+    private val tabs = mutableListOf<Button>()
+    private var tab = 0
+    private var compact = false
+    private var busy = false
+    private var pose = "hover"; private var poseUntil = 0L; private var frame = 0; private var facingRight = true
+    private var pendingTalk = false
+    private val onChange = { render() }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        vault = KeyVault(this)
+        backups = BackupManager(this, store, vault)
+        sprites = Sprites(assets)
+        voice = VoiceController(this,
+            onStatus = { talkBtn.text = it },
+            onPartial = { heard.text = "“$it”"; heard.visibility = View.VISIBLE },
+            onDone = { cmds, reason -> onTalkDone(cmds, reason) })
+        compact = resources.configuration.screenHeightDp < 600
+        setContentView(buildUi())
+        app.addListener(onChange)
+        render()
+        if (store.chat.isEmpty()) {
+            store.addChat("vex", "Boo. I live on this phone now. Tap TALK or type to me — say \"help\" for tricks.")
+            store.save(); render()
+        }
+        if (android.os.Build.VERSION.SDK_INT >= 33 &&
+            checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), REQ_NOTIF)
+        }
+        handleIntent(intent)
+    }
+
+    override fun onNewIntent(intent: Intent) { super.onNewIntent(intent); setIntent(intent); handleIntent(intent) }
+
+    private fun handleIntent(i: Intent?) {
+        if (i?.getBooleanExtra(EXTRA_TALK, false) == true) { i.removeExtra(EXTRA_TALK); startTalk() }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        OverlayService.appInFront = true
+        store.state.applyElapsed(System.currentTimeMillis()); store.save(); render()
+        handler.post(animTick)
+        scope.launch {
+            val st = app.nano.refresh()
+            if (st == NanoBrain.State.DOWNLOADABLE && !getPreferences(MODE_PRIVATE).getBoolean("nano_dl_asked", false)) {
+                getPreferences(MODE_PRIVATE).edit().putBoolean("nano_dl_asked", true).apply()
+                app.nano.download { ok -> runOnUiThread { say(if (ok) "Gemini Nano is ready. My on-device brain just got bigger." else "Gemini Nano didn't download. I'll keep using my simple offline brain."); renderBrain() } }
+            }
+            renderBrain()
+        }
+        scope.launch(Dispatchers.IO) {
+            backups.autoBackupIfDue()?.let { withContext(Dispatchers.Main) { say("Daily backup done. $it") } }
+        }
+    }
+
+    override fun onPause() {
+        super.onPause()
+        OverlayService.appInFront = false
+        handler.removeCallbacks(animTick)
+        voice.cancel()
+        store.save()
+    }
+
+    override fun onDestroy() {
+        app.removeListener(onChange)
+        scope.cancel()
+        super.onDestroy()
+    }
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        val c = newConfig.screenHeightDp < 600
+        if (c != compact) { compact = c; applyCompact() }
+    }
+
+    // ---------- UI ----------
+    private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
+    private fun mono(size: Float, color: Int = GREEN) = TextView(this).apply {
+        typeface = Typeface.MONOSPACE; textSize = size; setTextColor(color)
+    }
+    private fun wire(label: String, onClick: () -> Unit) = Button(this).apply {
+        text = label; isAllCaps = true; typeface = Typeface.MONOSPACE; textSize = 13f; setTextColor(GREEN)
+        background = GradientDrawable().apply { setColor(Color.BLACK); setStroke(dp(1), GREEN); cornerRadius = dp(3).toFloat() }
+        minHeight = dp(44); minimumHeight = dp(44); setPadding(dp(6), 0, dp(6), 0)
+        stateListAnimator = null
+        setOnClickListener { onClick() }
+    }
+    private fun lp(w: Int = ViewGroup.LayoutParams.MATCH_PARENT, h: Int = ViewGroup.LayoutParams.WRAP_CONTENT, weight: Float = 0f) =
+        LinearLayout.LayoutParams(w, h, weight).apply { setMargins(dp(2), dp(2), dp(2), dp(2)) }
+
+    private fun buildUi(): View {
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL; setBackgroundColor(Color.BLACK)
+            setPadding(dp(8), dp(8), dp(8), dp(8)); fitsSystemWindows = true
+        }
+        // header
+        val header = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        spriteView = ImageView(this).apply { contentDescription = getString(R.string.overlay_desc); setOnClickListener { act("pet") } }
+        header.addView(spriteView, LinearLayout.LayoutParams(dp(72), dp(72)))
+        val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(8), 0, 0, 0) }
+        title = mono(16f, HOT).apply { typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD) }
+        statLine = mono(11f)
+        bars = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        for (k in listOf("hunger", "energy", "mood", "bond")) {
+            val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+            row.addView(mono(10f).apply { text = k.uppercase().padEnd(7) }, LinearLayout.LayoutParams(dp(62), ViewGroup.LayoutParams.WRAP_CONTENT))
+            val pb = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
+                max = 100; progressTintList = android.content.res.ColorStateList.valueOf(GREEN)
+                progressBackgroundTintList = android.content.res.ColorStateList.valueOf(DIM)
+            }
+            barViews[k] = pb
+            row.addView(pb, LinearLayout.LayoutParams(0, dp(8), 1f))
+            bars.addView(row)
+        }
+        col.addView(title); col.addView(statLine); col.addView(bars)
+        header.addView(col, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(4) })
+        root.addView(header)
+
+        // care row
+        val care = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        for ((label, cmd) in listOf("FEED" to "feed", "PET" to "pet", "PLAY" to "play", "SLEEP" to "sleep", "ZERO-G" to "zero g")) {
+            care.addView(wire(label) { act(cmd) }.apply { textSize = 11f }, lp(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        }
+        root.addView(care)
+
+        // tabs
+        val tabRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        listOf("CHAT", "NOTES", "MORE").forEachIndexed { i, l ->
+            val b = wire(l) { selectTab(i) }.apply { textSize = 11f; minHeight = dp(36); minimumHeight = dp(36) }
+            tabs += b; tabRow.addView(b, lp(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        }
+        root.addView(tabRow)
+
+        // panes
+        val panes = FrameLayout(this)
+        chatText = mono(13f).apply { setTextIsSelectable(true); setPadding(dp(4), dp(4), dp(4), dp(4)) }
+        chatScroll = ScrollView(this).apply { addView(chatText) }
+        panes.addView(chatScroll)
+        notesPane = buildNotesPane(); panes.addView(notesPane)
+        morePane = buildMorePane(); panes.addView(morePane)
+        root.addView(panes, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
+
+        heard = mono(11f, DIM).apply { visibility = View.GONE; maxLines = 2 }
+        root.addView(heard)
+
+        // input
+        val inRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        input = EditText(this).apply {
+            hint = getString(R.string.say_hint); setHintTextColor(DIM); setTextColor(GREEN); typeface = Typeface.MONOSPACE; textSize = 14f
+            imeOptions = EditorInfo.IME_ACTION_SEND; inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
+            setSingleLine(); background = GradientDrawable().apply { setColor(Color.BLACK); setStroke(dp(1), DIM) }
+            setPadding(dp(8), dp(6), dp(8), dp(6))
+            setOnEditorActionListener { _, id, ev ->
+                val hwEnter = id == EditorInfo.IME_NULL && ev?.action == android.view.KeyEvent.ACTION_DOWN
+                if (id == EditorInfo.IME_ACTION_SEND || id == EditorInfo.IME_ACTION_DONE || hwEnter) { sendTyped(); true }
+                else id == EditorInfo.IME_NULL // swallow the matching key-up so focus doesn't jump to TALK
+            }
+        }
+        inRow.addView(input, lp(0, dp(44), 1f))
+        sayBtn = wire("SAY") { sendTyped() }
+        inRow.addView(sayBtn, lp(dp(68), ViewGroup.LayoutParams.WRAP_CONTENT))
+        root.addView(inRow)
+        talkBtn = wire("TALK") { startTalk() }.apply { textSize = 15f }
+        root.addView(talkBtn, lp())
+
+        selectTab(0); applyCompact()
+        return root
+    }
+
+    private fun buildNotesPane(): View {
+        val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        notesText = mono(13f).apply { setTextIsSelectable(true) }
+        col.addView(ScrollView(this).apply { addView(notesText) }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
+        col.addView(wire("FORGET LAST NOTE") { run("forget last") }, lp())
+        return col
+    }
+
+    private fun buildMorePane(): View {
+        val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        brainText = mono(12f)
+        col.addView(brainText)
+        col.addView(wire("FLOATING VEX ON / OFF") { toggleOverlay() }, lp())
+        col.addView(wire("SET BACKUP PASSWORD") { askBackupPassword() }, lp())
+        col.addView(wire("BACKUP NOW") { run("backup now") }, lp())
+        col.addView(wire("RESTORE FROM BACKUP") { pickRestore() }, lp())
+        col.addView(wire("CHECK BRAIN") { scope.launch { app.nano.refresh(); renderBrain(); run("brain") } }, lp())
+        col.addView(wire("HELP") { run("help") }, lp())
+        col.addView(wire("RENAME") { askRename() }, lp())
+        col.addView(mono(10f, DIM).apply {
+            text = getString(R.string.privacy_line)
+            setPadding(0, dp(8), 0, 0)
+        })
+        return ScrollView(this).apply { addView(col) }
+    }
+
+    private fun selectTab(i: Int) {
+        tab = i
+        chatScroll.visibility = if (i == 0) View.VISIBLE else View.GONE
+        notesPane.visibility = if (i == 1) View.VISIBLE else View.GONE
+        morePane.visibility = if (i == 2) View.VISIBLE else View.GONE
+        tabs.forEachIndexed { j, b -> b.setTextColor(if (j == i) HOT else DIM) }
+        if (i == 2) renderBrain()
+    }
+
+    private fun applyCompact() {
+        // Cover screen (FlexWindow) is short: shrink the header and hide the bars.
+        bars.visibility = if (compact) View.GONE else View.VISIBLE
+        statLine.visibility = if (compact) View.VISIBLE else View.GONE
+        spriteView.layoutParams = spriteView.layoutParams.apply { val s = dp(if (compact) 52 else 84); width = s; height = s }
+        chatText.textSize = if (compact) 12f else 13f
+        talkBtn.minHeight = dp(if (compact) 40 else 52)
+    }
+
+    private fun render() {
+        val s = store.state
+        title.text = "${s.name.uppercase()} · ${s.stageLabel}${if (s.sleeping) " · zzz" else ""}"
+        statLine.text = "H${s.hunger.toInt()} E${s.energy.toInt()} M${s.mood.toInt()} B${s.bond.toInt()}"
+        barViews["hunger"]?.progress = s.hunger.toInt(); barViews["energy"]?.progress = s.energy.toInt()
+        barViews["mood"]?.progress = s.mood.toInt(); barViews["bond"]?.progress = s.bond.toInt()
+        chatText.text = store.chat.takeLast(60).joinToString("\n\n") { (if (it.who == "me") "> " else "${s.name}: ") + it.text }
+        chatScroll.post { chatScroll.scrollTo(0, chatText.height) } // fullScroll() would steal focus from the input
+        notesText.text = if (store.notes.isEmpty()) getString(R.string.no_notes)
+            else store.notes.reversed().joinToString("\n") { "• ${it.text}" }
+    }
+
+    private fun renderBrain() {
+        brainText.text = "BRAIN: ${app.nano.label}\nVOICE: ${if (android.speech.SpeechRecognizer.isOnDeviceRecognitionAvailable(this)) "on-device" else "system recogniser"}" +
+            "\nFLOATING: ${if (OverlayService.running) "on" else "off"}" +
+            "\nBACKUP: ${if (vault.hasPassword()) "password set" else "no password yet"}"
+    }
+
+    private val animTick = object : Runnable {
+        override fun run() {
+            val now = System.currentTimeMillis()
+            val s = store.state
+            val p = if (now < poseUntil) pose else if (s.sleeping) "sleep" else if (s.hunger < 25) "hungry" else "hover"
+            val frames = sprites.frames(s.stage, p, facingRight)
+            if (frames.isNotEmpty()) spriteView.setImageBitmap(frames[frame++ % frames.size])
+            spriteView.alpha = if (s.withered) 0.6f else 1f
+            handler.postDelayed(this, 120)
+        }
+    }
+
+    private fun showPose(p: String, ms: Long = 1800) {
+        pose = p; poseUntil = System.currentTimeMillis() + ms; frame = 0
+        if (OverlayService.running) OverlayService.send(this, OverlayService.ACTION_POSE, p)
+    }
+
+    // ---------- actions ----------
+    private fun say(msg: String) { store.addChat("vex", msg); store.save(); render() }
+
+    private fun act(cmd: String) = run(cmd)
+
+    private fun sendTyped() {
+        val t = input.text.toString().trim()
+        if (t.isEmpty() || busy) return
+        input.setText("")
+        // Typed "feed then pet" runs as two commands, but only when every part is a known
+        // command, so normal sentences containing "then" still go to chat.
+        val parts = Commands.splitUtterances(listOf(t))
+        if (parts.size > 1 && parts.all { Commands.parse(it).name != "chat" }) runAll(parts) else run(t)
+    }
+
+    private fun run(text: String) = runAll(listOf(text))
+
+    private fun runAll(lines: List<String>) {
+        if (busy) return
+        busy = true; sayBtn.isEnabled = false
+        if (lines.any { Commands.parse(it).name == "chat" }) showPose("talk", 6000)
+        scope.launch {
+            val r = try { app.engine.handleAll(lines) } catch (e: Exception) { EngineResult(listOf("Something glitched: ${e.javaClass.simpleName}"), emptySet()) }
+            busy = false; sayBtn.isEnabled = true
+            render()
+            applyEffects(r.effects)
+        }
+    }
+
+    private fun applyEffects(fx: Set<Effect>) {
+        for (e in fx) when (e) {
+            Effect.ANIM_EAT -> showPose("eat")
+            Effect.ANIM_PET -> showPose("pet")
+            Effect.ANIM_PLAY -> showPose("play")
+            Effect.ANIM_TALK -> showPose("talk", 2500)
+            Effect.ANIM_SLEEP -> showPose("sleep", 0)
+            Effect.ZERO_G -> { showPose("float", 25_000); if (OverlayService.running) OverlayService.send(this, OverlayService.ACTION_ZERO_G) }
+            Effect.LAND -> { poseUntil = 0; if (OverlayService.running) OverlayService.send(this, OverlayService.ACTION_LAND) }
+            Effect.OVERLAY_ON -> ensureOverlay()
+            Effect.OVERLAY_OFF -> { OverlayService.stop(this); renderBrain() }
+            Effect.BACKUP -> doBackup()
+            Effect.BACKUP_PASSWORD -> askBackupPassword()
+            Effect.RESTORE -> pickRestore()
+            Effect.REFRESH -> app.changed()
+        }
+    }
+
+    private fun toggleOverlay() = if (OverlayService.running) { OverlayService.stop(this); say("Floating mode off.") } else ensureOverlay()
+
+    private fun ensureOverlay() {
+        if (!OverlayService.canDraw(this)) {
+            AlertDialog.Builder(this)
+                .setTitle(R.string.overlay_perm_title)
+                .setMessage(R.string.overlay_perm_msg)
+                .setPositiveButton(R.string.open_settings) { _, _ ->
+                    startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")))
+                }
+                .setNegativeButton(android.R.string.cancel, null).show()
+            return
+        }
+        OverlayService.send(this)
+        handler.postDelayed({ renderBrain() }, 400)
+    }
+
+    private fun doBackup() {
+        if (!vault.hasPassword()) { say("Set a backup password first (MORE → SET BACKUP PASSWORD)."); askBackupPassword(); return }
+        scope.launch {
+            val r = withContext(Dispatchers.IO) { backups.backupNow() }
+            say(r.getOrElse { "Backup failed: ${it.message}" })
+        }
+    }
+
+    private fun passwordField(hint: Int) = EditText(this).apply {
+        inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+        setHint(hint)
+    }
+
+    private fun askBackupPassword() {
+        val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(16), dp(8), dp(16), 0) }
+        val a = passwordField(R.string.pw_hint); val b = passwordField(R.string.pw_again)
+        box.addView(a); box.addView(b)
+        AlertDialog.Builder(this).setTitle(R.string.pw_title).setMessage(R.string.pw_msg).setView(box)
+            .setPositiveButton(android.R.string.ok) { _, _ ->
+                val p1 = a.text.toString(); val p2 = b.text.toString()
+                when {
+                    p1.length < 8 -> say("Backup password needs at least 8 characters.")
+                    p1 != p2 -> say("Those passwords didn't match. Try again.")
+                    else -> { vault.setPassword(p1.toCharArray()); say("Backup password saved on this phone (encrypted). Daily backups are on."); renderBrain() }
+                }
+                a.text.clear(); b.text.clear()
+            }
+            .setNegativeButton(android.R.string.cancel, null).show()
+    }
+
+    @Suppress("DEPRECATION")
+    private fun pickRestore() {
+        val i = Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*")
+        startActivityForResult(i, REQ_RESTORE)
+    }
+
+    @Deprecated("Activity result API without AndroidX")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        @Suppress("DEPRECATION") super.onActivityResult(requestCode, resultCode, data)
+        val uri = data?.data
+        if (requestCode != REQ_RESTORE || resultCode != RESULT_OK || uri == null) return
+        val f = passwordField(R.string.pw_hint)
+        val box = FrameLayout(this).apply { setPadding(dp(16), dp(8), dp(16), 0); addView(f) }
+        AlertDialog.Builder(this).setTitle(R.string.restore_title).setMessage(R.string.restore_msg).setView(box)
+            .setPositiveButton(android.R.string.ok) { _, _ ->
+                val pw = f.text.toString().toCharArray(); f.text.clear()
+                scope.launch {
+                    val r = withContext(Dispatchers.IO) { try { backups.restore(uri, pw) } finally { pw.fill(' ') } }
+                    say(r.getOrElse { "Restore failed: ${it.message}" }); app.changed()
+                }
+            }
+            .setNegativeButton(android.R.string.cancel, null).show()
+    }
+
+    private fun askRename() {
+        val f = EditText(this).apply { setText(store.state.name); inputType = InputType.TYPE_CLASS_TEXT }
+        val box = FrameLayout(this).apply { setPadding(dp(16), dp(8), dp(16), 0); addView(f) }
+        AlertDialog.Builder(this).setTitle(R.string.rename).setView(box)
+            .setPositiveButton(android.R.string.ok) { _, _ -> run("rename ${f.text}") }
+            .setNegativeButton(android.R.string.cancel, null).show()
+    }
+
+    // ---------- TALK ----------
+    private fun startTalk() {
+        if (voice.active) { voice.toggle(); return }
+        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+            pendingTalk = true
+            requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), REQ_MIC); return
+        }
+        if (!voice.available()) { say("This phone has no speech recogniser available. Type to me instead."); return }
+        selectTab(0)
+        heard.text = ""; heard.visibility = View.VISIBLE
+        talkBtn.setTextColor(HOT)
+        showPose("talk", 30_000)
+        voice.start()
+    }
+
+    private fun onTalkDone(cmds: List<String>, reason: String) {
+        talkBtn.text = getString(R.string.talk); talkBtn.setTextColor(GREEN); poseUntil = 0
+        heard.visibility = View.GONE
+        when {
+            reason == "permission" -> say("I need the microphone permission to listen.")
+            reason == "language" -> say("No speech pack for this language yet. Install an offline speech language in your phone's settings, or type to me.")
+            reason == "unavailable" -> say("Couldn't start the speech recogniser. Type to me instead.")
+            cmds.isEmpty() && reason != "cancel" -> Toast.makeText(this, R.string.heard_nothing, Toast.LENGTH_SHORT).show()
+            cmds.isNotEmpty() -> runAll(cmds)
+        }
+    }
+
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == REQ_MIC) {
+            if (grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED) { if (pendingTalk) startTalk() }
+            else say("No mic, no TALK. You can still type to me.")
+            pendingTalk = false
+        }
+    }
+}

@@ -1,0 +1,68 @@
+package app.vex.pet
+
+/** A parsed "Vex, ..." command. [name] is a fixed verb; [arg] is free text. */
+data class Command(val name: String, val arg: String = "", val raw: String = "")
+
+object Commands {
+    private val SPLIT_THEN = Regex("""\s*,?\s*\b(?:and then|then)\b\s*""", RegexOption.IGNORE_CASE)
+    private val PREFIX = Regex("""^\s*(?:hey\s+|ok\s+|okay\s+)?vex\b[\s,:.!-]*""", RegexOption.IGNORE_CASE)
+
+    /** Split speech segments (already split on pauses) further on "then" / "and then". */
+    fun splitUtterances(segments: List<String>): List<String> =
+        segments.flatMap { it.split(SPLIT_THEN) }
+            .map { it.trim().trim(',', '.', ' ') }
+            .filter { it.isNotBlank() }
+
+    fun stripPrefix(text: String): String = text.replace(PREFIX, "").trim()
+
+    fun parse(input: String): Command {
+        val raw = input.trim()
+        val t = stripPrefix(raw).trimEnd('.', '!', '?')
+        val low = t.lowercase()
+        fun after(vararg heads: String): String? {
+            for (h in heads) {
+                if (low == h) return ""
+                if (low.startsWith("$h ") || low.startsWith("$h:")) return t.substring(h.length).trimStart(':', ' ').trim()
+            }
+            return null
+        }
+        return when {
+            low.isEmpty() -> Command("empty", raw = raw)
+            low in setOf("help", "commands", "what can you do", "what can you do?") -> Command("help", raw = raw)
+            low in setOf("feed", "eat", "food", "snack", "feed you", "dinner") -> Command("feed", raw = raw)
+            low in setOf("pet", "touch", "pat", "good boy", "scratch") -> Command("pet", raw = raw)
+            low in setOf("play", "lets play", "let's play") -> Command("play", raw = raw)
+            low in setOf("sleep", "go to sleep", "nap", "bed time", "bedtime") -> Command("sleep", raw = raw)
+            low in setOf("wake", "wake up") -> Command("wake", raw = raw)
+            low in setOf("zero g", "zero-g", "zero gravity", "float", "zerog") -> Command("zerog", raw = raw)
+            low in setOf("land", "stop floating") -> Command("land", raw = raw)
+            low in setOf("mood", "stats", "status", "how are you", "how are you?") -> Command("stats", raw = raw)
+            low in setOf("notes", "show notes", "list notes", "my notes", "what do you remember") -> Command("notes", raw = raw)
+            low in setOf("forget last", "delete last note", "forget last note") -> Command("forget_last", raw = raw)
+            low in setOf("backup", "backup now", "back up", "back up now") -> Command("backup", raw = raw)
+            low in setOf("set backup password", "backup password") -> Command("backup_password", raw = raw)
+            low in setOf("restore", "restore backup") -> Command("restore", raw = raw)
+            low in setOf("brain", "brain status", "local brain") -> Command("brain", raw = raw)
+            low in setOf("time", "what time is it", "date", "what's the date", "whats the time") -> Command("time", raw = raw)
+            low in setOf("overlay on", "show", "come out", "float on screen") -> Command("overlay_on", raw = raw)
+            low in setOf("overlay off", "hide", "go away") -> Command("overlay_off", raw = raw)
+            low in setOf("clear chat", "clear history") -> Command("clear_chat", raw = raw)
+            else -> {
+                after("note", "remember", "take a note", "write down")?.let { if (it.isNotBlank()) return Command("note", it, raw) }
+                after("forget")?.let { if (it.isNotBlank()) return Command("forget", it, raw) }
+                after("rename", "your name is", "call you")?.let { if (it.isNotBlank()) return Command("rename", it, raw) }
+                Command("chat", t, raw)
+            }
+        }
+    }
+
+    const val HELP = """Vex commands (say or type, "Vex," is optional):
+• feed · pet · play · sleep · wake
+• zero g — weightless drift · land — stop floating
+• note <text> / remember <text> · notes · forget last · forget <word>
+• stats / mood · time · brain
+• set backup password · backup now · restore
+• overlay on / off — the floating squid
+• rename <name> · clear chat · help
+TALK listens for 30 s. Chain commands with a pause or "then"."""
+}

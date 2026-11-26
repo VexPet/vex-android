@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Vex</string>
+    <string name="overlay_desc">Vex, a small biomechanical squid</string>
+    <string name="channel_overlay">Floating Vex</string>
+    <string name="overlay_notif_title">Vex is floating</string>
+    <string name="overlay_notif_text">Tap to open. Use Hide to put him away.</string>
+    <string name="hide">Hide</string>
+    <string name="say_hint">Say something…</string>
+    <string name="talk">TALK</string>
+    <string name="no_notes">No notes yet. Say or type: note buy milk</string>
+    <string name="privacy_line">Your chats, notes and stats stay on this phone. No accounts, no sign-in.</string>
+    <string name="overlay_perm_title">Let Vex float?</string>
+    <string name="overlay_perm_msg">To hover over your other apps, Vex needs "Display over other apps". Find Vex in the list and switch it on, then come back.</string>
+    <string name="open_settings">Open settings</string>
+    <string name="pw_title">Backup password</string>
+    <string name="pw_msg">At least 8 characters. Write it down: without it a backup can\'t be restored.</string>
+    <string name="pw_hint">Password</string>
+    <string name="pw_again">Password again</string>
+    <string name="restore_title">Restore backup</string>
+    <string name="restore_msg">Enter the password used for this backup. It replaces Vex\'s current stats, notes and chat.</string>
+    <string name="rename">Rename</string>
+    <string name="heard_nothing">Didn\'t catch anything.</string>
+</resources>

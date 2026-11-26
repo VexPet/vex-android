@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp" android:height="24dp"
+    android:viewportWidth="24" android:viewportHeight="24">
+    <!-- squid dome + three tentacles, monochrome status icon -->
+    <path android:fillColor="#FFFFFFFF"
+        android:pathData="M12,2C7.6,2 4,5.4 4,9.6c0,1.9 0.7,3.6 1.9,4.9L4.5,21h2l1.2,-5.2c0.9,0.5 1.9,0.8 3,1L10.5,22h3l-0.2,-5.2c1.1,-0.2 2.1,-0.5 3,-1L17.5,21h2l-1.4,-6.5C19.3,13.2 20,11.5 20,9.6C20,5.4 16.4,2 12,2zM9,10a1.5,1.5 0,1 1,0 -3a1.5,1.5 0,0 1,0 3zM14.5,11a1,1 0,1 1,0 -2a1,1 0,0 1,0 2zM16,8a0.8,0.8 0,1 1,0 -1.6a0.8,0.8 0,0 1,0 1.6z"/>
+</vector>
