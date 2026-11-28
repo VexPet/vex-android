@@ -22,3 +22,12 @@ SDK: /workspace/android-sdk (local.properties). JDK 21. AGP 9.5.3, Kotlin plugin
 - API key: AES-GCM wrapped by an Android Keystore key (`KeyVault`), never logged, never in backups. INTERNET + ACCESS_NETWORK_STATE are declared only for this.
 - `Behavior.kt` / `Ideas.kt`: data-only self edits (persona, greeting, name, catchphrases, reply rules, allow-listed shortcuts, bounded stat tuning). `Validator` enforces schema/length limits, blocks links, persona topics (keys, permissions, network...), and non-allow-listed shortcut commands. `IdeaManager` keeps pending ideas + versioned history; approval is on-screen only; UNDO restores each edit's stored previous value. Vex's own suggestions are capped (3/day, >=8 chats apart, <5 pending).
 - Tests: `GeminiTest.kt` (mock network), `IdeaTest.kt`.
+
+## v1.2.0: utilities
+- `TimeParse.kt` (natural times, phone time zone), `Planner.kt` (reminders, to-dos, check-in; planner.json, included in backups).
+- `Alarms.kt`: AlarmManager scheduling (exact if allowed; otherwise a 10-min window alarm plus a doze-proof backup; receiver re-checks the planner so stale alarms are harmless), `ReminderReceiver` (notify, Snooze 10 min / Done), `BootReceiver` (boot, update, time/zone change). `Notify.kt`: framework notifications.
+- `Utility.kt`: `UtilParser` (utility command names, plugged into `Commands.parse`), `Assistant` (pure handlers returning text + `PhoneAction`s), `AppMatcher`, `ShareText`. `PhoneActions.kt` runs actions in the activity; calls/texts/silent confirm on screen; calls and texts only open the dialer/SMS app pre-filled.
+- `Calc.kt`: recursive-descent arithmetic (no eval), %, tip, AU GST, units (length/weight/volume/temp/speed/data), `Rates` (Frankfurter, no key, cached offline with date label).
+- `Sheets.kt`: `QuickCaptureActivity` (long-press the overlay) and `ShareActivity` (ACTION_SEND text/image).
+- Online brain: `OnlineIntentHelper` rewrites fuzzy requests into one canonical command line, which must parse to a utility command (never cancel-all, ideas, backup, rename...) before it runs. IDEAS shortcuts may chain only `UtilParser.SHORTCUT_SAFE` (no call/sms/volume/cancel).
+- Tests: `UtilTest.kt` (fixed Sydney clock, mock HTTP).

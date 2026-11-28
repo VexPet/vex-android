@@ -4,9 +4,9 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
-enum class Effect { ZERO_G, LAND, OVERLAY_ON, OVERLAY_OFF, BACKUP, BACKUP_PASSWORD, RESTORE, ANIM_EAT, ANIM_PET, ANIM_PLAY, ANIM_SLEEP, ANIM_TALK, REFRESH, IDEAS }
+enum class Effect { ZERO_G, LAND, OVERLAY_ON, OVERLAY_OFF, BACKUP, BACKUP_PASSWORD, RESTORE, ANIM_EAT, ANIM_PET, ANIM_PLAY, ANIM_SLEEP, ANIM_TALK, REFRESH, IDEAS, PLAN }
 
-data class EngineResult(val replies: List<String>, val effects: Set<Effect>, val source: String? = null)
+data class EngineResult(val replies: List<String>, val effects: Set<Effect>, val source: String? = null, val actions: List<PhoneAction> = emptyList())
 
 /** Turns commands into replies + side effects. No Android types, so it is unit-testable. */
 class Engine(
@@ -16,6 +16,8 @@ class Engine(
     private val brainStatus: () -> String = { brain.label },
     val ideas: IdeaManager? = null,
     var helper: IdeaHelper? = null,
+    val assistant: Assistant? = null,
+    var intents: IntentHelper? = null,
 ) {
     fun context() = BrainContext(
         store.state.name, store.state.summary(), store.notes.toList(), store.chat.toList(),
@@ -28,8 +30,9 @@ class Engine(
     suspend fun handleAll(lines: List<String>): EngineResult {
         val replies = mutableListOf<String>(); val fx = linkedSetOf<Effect>()
         var source: String? = null
-        for (l in lines.take(8)) { val r = handle(l); replies += r.replies; fx += r.effects; if (r.source != null) source = r.source }
-        return EngineResult(replies, fx, source)
+        val acts = mutableListOf<PhoneAction>()
+        for (l in lines.take(8)) { val r = handle(l); replies += r.replies; fx += r.effects; acts += r.actions; if (r.source != null) source = r.source }
+        return EngineResult(replies.filter { it.isNotBlank() }, fx, source, acts)
     }
 
     private fun shortcutFor(text: String): Shortcut? {
@@ -57,11 +60,35 @@ class Engine(
         if (cmd.name == "chat") {
             shortcutFor(cmd.arg)?.let { sc ->
                 // Approved shortcut: run its (allow-listed, harmless) commands in order.
-                val replies = mutableListOf<String>()
+                val replies = mutableListOf<String>(); val acts = mutableListOf<PhoneAction>()
                 for (c in sc.commands.take(Limits.SHORTCUT_CMDS)) {
-                    val r = handle(c, echo = false); replies += r.replies; fx += r.effects
+                    // shortcuts may only run harmless commands, even if old data says otherwise
+                    if (Commands.parse(c).name !in Validator.ALLOWED_COMMANDS) continue
+                    val r = handle(c, echo = false); replies += r.replies; fx += r.effects; acts += r.actions.filter { !it.risky }
                 }
-                return EngineResult(replies, fx, "your shortcut “${sc.phrase}”")
+                return EngineResult(replies, fx, "your shortcut “${sc.phrase}”", acts)
+            }
+        }
+        if (assistant != null) {
+            var util: Command? = if (cmd.name in UtilParser.NAMES) cmd else null
+            var understood: String? = null
+            var out: UtilOut? = util?.let { assistant.run(it) }
+            // fuzzy request: let the online brain rephrase it, then run it through the same validated parser
+            val canAsk = intents != null && !s.sleeping
+            if (canAsk && ((out?.fuzzy == true) || (util == null && cmd.name == "chat" && UtilParser.looksActionable(cmd.arg)))) {
+                val canon = try { intents!!.canonical(cmd.arg.ifBlank { cmd.raw }, nowLabel(now)) } catch (_: Exception) { null }
+                val c2 = canon?.lines()?.firstOrNull()?.trim()?.take(200)?.let { Commands.parse(it) }
+                if (c2 != null && c2.name in UtilParser.NAMES && c2.name != "cancel_reminder") {
+                    val o2 = assistant.run(c2)
+                    if (!o2.fuzzy) { out = o2; util = c2; understood = c2.raw }
+                }
+            }
+            if (out != null && util != null) {
+                if (out.planChanged) fx += Effect.PLAN
+                val text = (if (understood != null) "(I took that as: $understood)\n" else "") + out.reply
+                if (text.isNotBlank()) store.addChat("vex", text)
+                store.save()
+                return EngineResult(listOf(text), fx, if (understood != null) "Gemini online (understood) + Vex tools" else "Vex tools", out.actions)
             }
         }
         val reply: String = when (cmd.name) {
@@ -138,6 +165,11 @@ class Engine(
         store.save()
         return EngineResult(listOf(reply), fx, source)
     }
+
+    private fun nowLabel(now: Long): String =
+        java.time.Instant.ofEpochMilli(now).atZone(java.time.ZoneId.systemDefault()).let {
+            java.time.format.DateTimeFormatter.ofPattern("EEEE d MMMM yyyy, h:mm a", Locale.ENGLISH).format(it)
+        }
 
     private fun careLine(action: String, r: String): String = when {
         r.startsWith("evolved:") -> {

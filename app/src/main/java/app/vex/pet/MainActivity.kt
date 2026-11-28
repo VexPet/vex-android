@@ -38,6 +38,9 @@ import kotlinx.coroutines.withContext
 class MainActivity : Activity() {
     companion object {
         const val EXTRA_TALK = "talk"
+        const val EXTRA_TAB = "tab"
+        const val TAB_PLAN = 1
+        private const val REQ_CONTACTS = 13
         private const val REQ_MIC = 11
         private const val REQ_NOTIF = 12
         private const val REQ_RESTORE = 21
@@ -67,6 +70,10 @@ class MainActivity : Activity() {
     private lateinit var notesPane: View
     private lateinit var morePane: View
     private lateinit var ideasPane: View
+    private lateinit var planPane: View
+    private lateinit var planList: LinearLayout
+    private lateinit var phone: PhoneActions
+    private var afterContacts: (() -> Unit)? = null
     private lateinit var ideasList: LinearLayout
     private lateinit var srcText: TextView
     private var lastSource: String = ""
@@ -90,6 +97,10 @@ class MainActivity : Activity() {
             onStatus = { talkBtn.text = it },
             onPartial = { heard.text = "“$it”"; heard.visibility = View.VISIBLE },
             onDone = { cmds, reason -> onTalkDone(cmds, reason) })
+        phone = PhoneActions(this, { say(it) }) { cont ->
+            afterContacts = cont
+            requestPermissions(arrayOf(Manifest.permission.READ_CONTACTS), REQ_CONTACTS)
+        }
         compact = resources.configuration.screenHeightDp < 600
         setContentView(buildUi())
         app.addListener(onChange)
@@ -109,12 +120,14 @@ class MainActivity : Activity() {
 
     private fun handleIntent(i: Intent?) {
         if (i?.getBooleanExtra(EXTRA_TALK, false) == true) { i.removeExtra(EXTRA_TALK); startTalk() }
+        if (i?.hasExtra(EXTRA_TAB) == true) { selectTab(i.getIntExtra(EXTRA_TAB, 0)); i.removeExtra(EXTRA_TAB) }
     }
 
     override fun onResume() {
         super.onResume()
         OverlayService.appInFront = true
         store.state.applyElapsed(System.currentTimeMillis()); store.save(); render()
+        runCatching { Alarms.sync(this) }
         handler.post(animTick)
         scope.launch {
             val st = app.nano.refresh()
@@ -201,7 +214,7 @@ class MainActivity : Activity() {
 
         // tabs
         val tabRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        listOf("CHAT", "NOTES", "IDEAS", "MORE").forEachIndexed { i, l ->
+        listOf("CHAT", "PLAN", "NOTES", "IDEAS", "MORE").forEachIndexed { i, l ->
             val b = wire(l) { selectTab(i) }.apply { textSize = 11f; minHeight = dp(36); minimumHeight = dp(36) }
             tabs += b; tabRow.addView(b, lp(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         }
@@ -212,6 +225,7 @@ class MainActivity : Activity() {
         chatText = mono(13f).apply { setTextIsSelectable(true); setPadding(dp(4), dp(4), dp(4), dp(4)) }
         chatScroll = ScrollView(this).apply { addView(chatText) }
         panes.addView(chatScroll)
+        planPane = buildPlanPane(); panes.addView(planPane)
         notesPane = buildNotesPane(); panes.addView(notesPane)
         ideasPane = buildIdeasPane(); panes.addView(ideasPane)
         morePane = buildMorePane(); panes.addView(morePane)
@@ -263,6 +277,8 @@ class MainActivity : Activity() {
         col.addView(wire("BACKUP NOW") { run("backup now") }, lp())
         col.addView(wire("RESTORE FROM BACKUP") { pickRestore() }, lp())
         col.addView(wire("ONLINE BRAIN") { showOnlineDialog() }, lp())
+        col.addView(wire("MORNING CHECK-IN") { checkinDialog() }, lp())
+        col.addView(wire("EXACT REMINDERS") { exactReminders() }, lp())
         col.addView(wire("CHECK BRAIN") { scope.launch { app.nano.refresh(); renderBrain(); run("brain") } }, lp())
         col.addView(wire("HELP") { run("help") }, lp())
         col.addView(wire("RENAME") { askRename() }, lp())
@@ -276,12 +292,14 @@ class MainActivity : Activity() {
     private fun selectTab(i: Int) {
         tab = i
         chatScroll.visibility = if (i == 0) View.VISIBLE else View.GONE
-        notesPane.visibility = if (i == 1) View.VISIBLE else View.GONE
-        ideasPane.visibility = if (i == 2) View.VISIBLE else View.GONE
-        morePane.visibility = if (i == 3) View.VISIBLE else View.GONE
+        planPane.visibility = if (i == 1) View.VISIBLE else View.GONE
+        notesPane.visibility = if (i == 2) View.VISIBLE else View.GONE
+        ideasPane.visibility = if (i == 3) View.VISIBLE else View.GONE
+        morePane.visibility = if (i == 4) View.VISIBLE else View.GONE
         tabs.forEachIndexed { j, b -> b.setTextColor(if (j == i) HOT else DIM) }
-        if (i == 2) renderIdeas()
-        if (i == 3) renderBrain()
+        if (i == 1) renderPlan()
+        if (i == 3) renderIdeas()
+        if (i == 4) renderBrain()
     }
 
     private fun applyCompact() {
@@ -304,6 +322,7 @@ class MainActivity : Activity() {
         notesText.text = if (store.notes.isEmpty()) getString(R.string.no_notes)
             else store.notes.reversed().joinToString("\n") { "• ${it.text}" }
         renderIdeasBadge()
+        if (tab == 1) renderPlan()
     }
 
     private fun renderBrain() {
@@ -311,7 +330,9 @@ class MainActivity : Activity() {
             (if (lastSource.isNotBlank()) "\nLAST ANSWER: $lastSource" else "") +
             "\nVOICE: ${if (android.speech.SpeechRecognizer.isOnDeviceRecognitionAvailable(this)) "on-device" else "system recogniser"}" +
             "\nFLOATING: ${if (OverlayService.running) "on" else "off"}" +
-            "\nBACKUP: ${if (vault.hasPassword()) "password set" else "no password yet"}"
+            "\nBACKUP: ${if (vault.hasPassword()) "password set" else "no password yet"}" +
+            "\nREMINDERS: ${if (Alarms.canExact(this)) "exact" else "approximate (tap EXACT REMINDERS)"}" +
+            "\nCHECK-IN: ${if (app.planner.checkinOn) Assistant.fmtTime(app.planner.checkinHour, app.planner.checkinMinute) else "off"}"
     }
 
     private val animTick = object : Runnable {
@@ -358,6 +379,7 @@ class MainActivity : Activity() {
             r.source?.let { lastSource = it; srcText.text = "↳ answered by: $it"; srcText.visibility = View.VISIBLE }
             render()
             applyEffects(r.effects)
+            if (r.actions.isNotEmpty()) phone.run(r.actions)
             if (lines.any { Commands.parse(it).name == "chat" }) {
                 // Vex may come up with an idea of his own (a few per day at most). Never applied without APPROVE.
                 val p = try { app.engine.maybeSuggest() } catch (_: Exception) { null }
@@ -367,6 +389,79 @@ class MainActivity : Activity() {
     }
 
     private fun selectTabHint() { /* the IDEAS tab badge updates in render(); we don't yank the user away from chat */ }
+
+    // ---------- PLAN (to-dos + reminders) ----------
+    private fun buildPlanPane(): View {
+        val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        planList = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        col.addView(ScrollView(this).apply { addView(planList) }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
+        val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        row.addView(wire("+ TO-DO") { askLine("New to-do", "buy milk") { t -> run("todo $t") } }.apply { textSize = 11f }, lp(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        row.addView(wire("+ REMINDER") { askLine("New reminder", "in 20 minutes to stretch") { t -> run("remind me $t") } }.apply { textSize = 11f }, lp(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        col.addView(row)
+        return col
+    }
+
+    private fun askLine(title: String, example: String, then: (String) -> Unit) {
+        val f = EditText(this).apply { hint = example; inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES; setSingleLine() }
+        AlertDialog.Builder(this).setTitle(title).setView(f)
+            .setPositiveButton("ADD") { _, _ -> f.text.toString().trim().takeIf { it.isNotEmpty() }?.let(then) }
+            .setNegativeButton(android.R.string.cancel, null).show()
+    }
+
+    private fun renderPlan() {
+        if (!::planList.isInitialized) return
+        val p = app.planner; val now = System.currentTimeMillis()
+        val l = planList; l.removeAllViews()
+        fun head(s: String) = mono(12f, HOT).apply { text = s; setPadding(dp(4), dp(8), dp(4), dp(2)) }
+        l.addView(head("TO-DO  (tap to tick, long-press to delete)"))
+        val open = p.open()
+        if (open.isEmpty()) l.addView(mono(12f, DIM).apply { text = "Nothing to do. Say \"todo buy milk\"."; setPadding(dp(4), dp(2), dp(4), dp(2)) })
+        (open + p.todos.filter { it.done }.takeLast(5)).forEach { t ->
+            l.addView(mono(14f, if (t.done) DIM else GREEN).apply {
+                text = (if (t.done) "[x] " else "[ ] ") + t.text
+                setPadding(dp(4), dp(8), dp(4), dp(8))
+                if (t.done) paintFlags = paintFlags or android.graphics.Paint.STRIKE_THRU_TEXT_FLAG
+                setOnClickListener { p.toggle(t.id); renderPlan(); renderIdeasBadge() }
+                setOnLongClickListener { p.deleteTodo(t.id); renderPlan(); renderIdeasBadge(); true }
+            })
+        }
+        if (p.todos.any { it.done }) l.addView(wire("CLEAR DONE") { p.clearDone(); renderPlan() }, lp())
+        l.addView(head("REMINDERS"))
+        val up = p.upcoming()
+        if (up.isEmpty()) l.addView(mono(12f, DIM).apply { text = "None. Say \"remind me at 3 to call Dave\"."; setPadding(dp(4), dp(2), dp(4), dp(2)) })
+        up.take(30).forEach { r ->
+            val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+            row.addView(mono(13f).apply { text = "${TimeParse.describe(r.at, now)}: ${r.text}" }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+            row.addView(wire("CANCEL") { p.cancelById(r.id); Alarms.cancel(this, r.id); renderPlan() }.apply { textSize = 10f; minHeight = dp(36); minimumHeight = dp(36) }, lp(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+            l.addView(row)
+        }
+        l.addView(mono(10f, DIM).apply {
+            text = "Morning check-in: " + (if (p.checkinOn) Assistant.fmtTime(p.checkinHour, p.checkinMinute) else "off") +
+                " (MORE → MORNING CHECK-IN)" + if (!Alarms.canExact(this@MainActivity)) "\nReminders may run a few minutes late: MORE → EXACT REMINDERS." else ""
+            setPadding(dp(4), dp(10), dp(4), dp(4))
+        })
+    }
+
+    private fun checkinDialog() {
+        val p = app.planner
+        val items = arrayOf("Change time (now ${Assistant.fmtTime(p.checkinHour, p.checkinMinute)})", if (p.checkinOn) "Turn check-in OFF" else "Turn check-in ON")
+        AlertDialog.Builder(this).setTitle("Morning check-in").setItems(items) { _, which ->
+            if (which == 0) android.app.TimePickerDialog(this, { _, h, mi -> p.setCheckin(true, h, mi); Alarms.sync(this); say("Morning check-in set for ${Assistant.fmtTime(h, mi)}."); renderBrain() },
+                p.checkinHour, p.checkinMinute, false).show()
+            else { p.setCheckin(!p.checkinOn); Alarms.sync(this); say(if (p.checkinOn) "Morning check-in is on." else "Morning check-in is off."); renderBrain() }
+        }.show()
+    }
+
+    private fun exactReminders() {
+        if (Alarms.canExact(this)) { say("Reminders already ring on the dot."); return }
+        AlertDialog.Builder(this).setTitle("Exact reminders")
+            .setMessage("Android makes apps ask before ringing at an exact minute. On the next screen switch on \"Allow setting alarms and reminders\" for Vex, then come back.")
+            .setPositiveButton(R.string.open_settings) { _, _ ->
+                try { startActivity(Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, Uri.parse("package:$packageName"))) }
+                catch (_: Exception) { startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName"))) }
+            }.setNegativeButton(android.R.string.cancel, null).show()
+    }
 
     // ---------- IDEAS ----------
     private fun buildIdeasPane(): View {
@@ -379,7 +474,9 @@ class MainActivity : Activity() {
 
     private fun renderIdeasBadge() {
         val n = ideas.pending.size
-        tabs.getOrNull(2)?.text = if (n > 0) "IDEAS ($n)" else "IDEAS"
+        tabs.getOrNull(3)?.text = if (n > 0) "IDEAS ($n)" else "IDEAS"
+        val open = app.planner.open().size
+        tabs.getOrNull(1)?.text = if (open > 0) "PLAN ($open)" else "PLAN"
     }
 
     private fun renderIdeas() {
@@ -515,6 +612,7 @@ class MainActivity : Activity() {
             Effect.BACKUP_PASSWORD -> askBackupPassword()
             Effect.RESTORE -> pickRestore()
             Effect.IDEAS -> { renderIdeas(); selectTabHint() }
+            Effect.PLAN -> { runCatching { Alarms.sync(this) }; renderPlan(); renderIdeasBadge() }
             Effect.REFRESH -> app.changed()
         }
     }
@@ -627,6 +725,10 @@ class MainActivity : Activity() {
 
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == REQ_CONTACTS) {
+            afterContacts?.invoke(); afterContacts = null
+            return
+        }
         if (requestCode == REQ_MIC) {
             if (grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED) { if (pendingTalk) startTalk() }
             else say("No mic, no TALK. You can still type to me.")

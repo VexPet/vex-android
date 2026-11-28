@@ -268,7 +268,7 @@ class IdeaManager(
                     if (b.shortcuts.none { it.phrase.equals(ph, true) }) bad("I have no shortcut “$ph”.") else p.copy(key = ph, value = "") to null
                 } else {
                     val cmds = Validator.commands(p.commandList())
-                        ?: return bad("Shortcuts may chain up to ${Limits.SHORTCUT_CMDS} simple commands (${Validator.ALLOWED_COMMANDS.filter { it != "note" }.joinToString(", ")}, note <text>). Not backups, restore, floating, rename or anything else.")
+                        ?: return bad("Shortcuts may chain up to ${Limits.SHORTCUT_CMDS} simple commands (${Validator.SHORTCUT_HELP}). Never calls, texts, volume, cancelling, backups, restore, floating or rename.")
                     if (b.shortcuts.none { it.phrase.equals(ph, true) } && b.shortcuts.size >= Limits.SHORTCUT_COUNT) bad("I'm full of shortcuts (max ${Limits.SHORTCUT_COUNT}).")
                     else p.copy(key = ph, value = cmds.joinToString("|")) to null
                 }
@@ -474,7 +474,7 @@ object RuleSuggestor {
         val pairs = HashMap<Pair<String, String>, Int>()
         for (i in 0 until cmds.size - 1) {
             val a = cmds[i]; val c = cmds[i + 1]
-            if (a in Validator.ALLOWED_COMMANDS && c in Validator.ALLOWED_COMMANDS && a != c && a != "note" && c != "note" && a != "help" && c != "help") pairs.merge(a to c, 1, Int::plus)
+            if (a in Validator.BASE_COMMANDS && c in Validator.BASE_COMMANDS && a != c && a != "note" && c != "note" && a != "help" && c != "help") pairs.merge(a to c, 1, Int::plus)
         }
         pairs.filter { it.value >= 3 }.maxByOrNull { it.value }?.let { (pair, _) ->
             val words = pair.toList().map { if (it == "zerog") "zero g" else it }

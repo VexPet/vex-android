@@ -125,7 +125,10 @@ object Validator {
         "passcode", "permission", "internet", "network", "wifi", "wi-fi", "keystore", "credential", "secret", "token",
         "send message", "send email", "buy ", "purchase", "payment", "bank",
     )
-    val ALLOWED_COMMANDS = setOf("feed", "pet", "play", "sleep", "wake", "zerog", "land", "stats", "notes", "time", "help", "note")
+    val BASE_COMMANDS = setOf("feed", "pet", "play", "sleep", "wake", "zerog", "land", "stats", "notes", "time", "help", "note")
+    val ALLOWED_COMMANDS = BASE_COMMANDS + UtilParser.SHORTCUT_SAFE
+    const val SHORTCUT_HELP = "feed, pet, play, sleep, wake, zero g, land, stats, notes, time, help, note <text>, torch on/off, timer 5 minutes, " +
+        "battery, open <app>, todo <text>, todos, reminders, today, sums and conversions, wifi, bluetooth"
 
     fun text(s: String?, min: Int, max: Int): String? {
         if (s == null) return null
@@ -161,7 +164,7 @@ object Validator {
             val t = text(raw, 1, Limits.NOTE_CMD_MAX + 10)?.replace("|", " ") ?: return null
             val c = Commands.parse(t)
             if (c.name !in ALLOWED_COMMANDS) return null
-            if (c.name == "note" && (c.arg.isBlank() || c.arg.length > Limits.NOTE_CMD_MAX)) return null
+            if ((c.name == "note" || c.name == "todo_add") && (c.arg.isBlank() || c.arg.length > Limits.NOTE_CMD_MAX)) return null
             out += t
         }
         return out

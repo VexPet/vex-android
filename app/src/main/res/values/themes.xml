@@ -6,4 +6,9 @@
         <item name="android:navigationBarColor">@android:color/black</item>
         <item name="android:colorAccent">#33FF66</item>
     </style>
+    <style name="Theme.Vex.Sheet" parent="android:Theme.DeviceDefault.Dialog.NoActionBar">
+        <item name="android:windowBackground">@android:color/black</item>
+        <item name="android:colorAccent">#33FF66</item>
+        <item name="android:windowCloseOnTouchOutside">true</item>
+    </style>
 </resources>

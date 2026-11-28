@@ -238,7 +238,7 @@ class OverlayService : Service() {
                     } else if (e.actionMasked == MotionEvent.ACTION_UP) {
                         val long = SystemClock.uptimeMillis() - downAt > ViewConfiguration.getLongPressTimeout()
                         view.performClick()
-                        openApp(talk = long)
+                        if (long) startActivity(Intent(this@OverlayService, QuickCaptureActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) else openApp(talk = false)
                     }
                     true
                 }

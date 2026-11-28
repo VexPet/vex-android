@@ -52,6 +52,7 @@ object Commands {
             low.startsWith("idea:") -> Command("idea", stripPrefix(raw).substring(5).trim(), raw)
             low.startsWith("suggest ") -> Command("idea", stripPrefix(raw).substring(8).trim(), raw)
             else -> {
+                UtilParser.classify(t)?.let { return it }
                 after("note", "remember", "take a note", "write down")?.let { if (it.isNotBlank()) return Command("note", it, raw) }
                 after("forget")?.let { if (it.isNotBlank()) return Command("forget", it, raw) }
                 after("rename", "your name is", "call you")?.let { if (it.isNotBlank()) return Command("rename", it, raw) }
@@ -67,6 +68,13 @@ object Commands {
 • stats / mood · time · brain
 • idea: <change>  or  suggest <change> — propose an edit to ME (you approve it on IDEAS)
 • ideas — what's waiting · suggest — ask me for an idea
+• remind me at 3 to call Dave · remind me in 20 minutes … · tomorrow 9am …
+• reminders · cancel reminder 2 · wake me at 6 · timer 10 minutes
+• todo buy milk · todos · done 1 · clear done · today (your day) · check-in at 7:30 / off
+• torch on/off · battery · volume 50% / up / down · silent · vibrate · wifi · bluetooth
+• open Spotify · call Dave · text Mum saying on my way (I open the dialer/SMS, you press send)
+• 12*7+3 · 15% of 80 · tip 15% on 80 · add gst 100 · remove gst 110
+• convert 5 km to miles · 30 c to f · 100 usd to aud
 • set backup password · backup now · restore
 • overlay on / off — the floating squid
 • rename <name> · clear chat · help
