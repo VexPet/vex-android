@@ -11,6 +11,9 @@ class Store(private val dir: File, private val clock: () -> Long = System::curre
     private val chatFile get() = File(dir, "chat.json")
 
     var state: PetState = PetState.fresh(clock()); private set
+    /** Set by IdeaManager (approved tuning edits); re-attached whenever the state object is replaced. */
+    var tuning: Tuning = Tuning()
+        set(v) { field = v; state.tuning = v }
     val notes = mutableListOf<Note>()
     val chat = mutableListOf<ChatTurn>()
 
@@ -18,7 +21,7 @@ class Store(private val dir: File, private val clock: () -> Long = System::curre
 
     @Synchronized fun load() {
         dir.mkdirs()
-        state = PetState.fromJson(readObj(stateFile), clock())
+        state = PetState.fromJson(readObj(stateFile), clock()).also { it.tuning = tuning }
         notes.clear(); notes += notesFrom(readArr(notesFile))
         chat.clear(); chat += chatFrom(readArr(chatFile))
     }
@@ -43,13 +46,14 @@ class Store(private val dir: File, private val clock: () -> Long = System::curre
     fun chatJson() = JSONArray().apply { chat.forEach { put(JSONObject().put("who", it.who).put("text", it.text).put("at", it.at)) } }
 
     /** Bundle used by encrypted backups. */
-    @Synchronized fun exportBundle(): JSONObject = JSONObject()
+    @Synchronized fun exportBundle(extras: Map<String, JSONObject> = emptyMap()): JSONObject = JSONObject()
         .put("format", "vex-android-backup").put("version", 1).put("created", clock())
         .put("state", state.toJson()).put("notes", notesJson()).put("chat", chatJson())
+        .also { b -> extras.forEach { (k, v) -> b.put(k, v) } }
 
     @Synchronized fun importBundle(o: JSONObject) {
         require(o.optString("format") == "vex-android-backup") { "Not a Vex backup" }
-        state = PetState.fromJson(o.optJSONObject("state"), clock())
+        state = PetState.fromJson(o.optJSONObject("state"), clock()).also { it.tuning = tuning }
         notes.clear(); notes += notesFrom(o.optJSONArray("notes"))
         chat.clear(); chat += chatFrom(o.optJSONArray("chat"))
         save()

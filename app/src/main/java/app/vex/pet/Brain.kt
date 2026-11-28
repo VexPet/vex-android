@@ -9,10 +9,13 @@ data class BrainContext(
     val statsLine: String,
     val notes: List<Note>,
     val recent: List<ChatTurn>,
+    val behavior: Behavior = Behavior(),
 )
 
 interface Brain {
     val label: String
+    /** Which brain produced the most recent answer (for the status line). */
+    val lastSource: String get() = label
     suspend fun reply(userText: String, ctx: BrainContext): String
 }
 
@@ -25,10 +28,18 @@ class RuleBrain(private val pick: (Int) -> Int = { n -> (0 until n).random() }) 
     override suspend fun reply(userText: String, ctx: BrainContext): String = respond(userText, ctx)
 
     fun respond(userText: String, ctx: BrainContext): String {
+        val base = respondBase(userText, ctx)
+        val cp = ctx.behavior.catchphrases
+        // Approved catchphrases get sprinkled in now and then (pick is deterministic in tests).
+        return if (cp.isNotEmpty() && pick(4) == 0) base + " " + cp[pick(cp.size).coerceIn(0, cp.size - 1)] else base
+    }
+
+    private fun respondBase(userText: String, ctx: BrainContext): String {
         val t = userText.lowercase()
         fun has(vararg w: String) = w.any { Regex("""\b${Regex.escape(it)}\b""").containsMatchIn(t) }
         return when {
             t.isBlank() -> "I heard static. Very artistic."
+            has("hi", "hello", "hey", "yo", "morning", "evening") && ctx.behavior.greeting.isNotBlank() -> ctx.behavior.greeting
             has("hi", "hello", "hey", "yo", "morning", "evening") ->
                 one("Hey. I was guarding the screen. From what? Exactly.", "You're back. I pretended not to notice. Badly.", "Hello, warm-blooded friend.")
             has("thanks", "thank you", "cheers", "ta") ->
@@ -46,7 +57,7 @@ class RuleBrain(private val pick: (Int) -> Int = { n -> (0 until n).random() }) 
             has("hungry", "food", "eat") ->
                 "If you're offering, say \"feed\". If you're asking about you, go eat something real."
             has("weather", "news", "search", "google", "internet") ->
-                "I live fully offline on this phone, so no web for me. Ask me to take a note instead."
+                "My offline brain can't browse the web. Turn on the ONLINE BRAIN in MORE for smarter chat, or ask me to take a note."
             t.endsWith("?") ->
                 one("Good question. My offline brain is small, so I'll say: trust your gut, then check twice.", "Hmm. I'd need a bigger brain for that one. Want me to note it so you remember to look it up?")
             else -> one("Mm-hm. Logged in my squishy memory.", "Interesting. Tell me more, or say \"help\" for my tricks.", "I'm listening. Tentacles at attention.")
@@ -55,17 +66,39 @@ class RuleBrain(private val pick: (Int) -> Int = { n -> (0 until n).random() }) 
 }
 
 object Persona {
-    /** Compact prompt for Gemini Nano. Kept well under the ~4k-token input limit. */
-    fun prompt(userText: String, ctx: BrainContext): String {
+    /** Fixed rules that no approved edit can touch; they are always appended after the editable personality. */
+    private const val SAFETY =
+        "Never claim to browse the web, run apps, send messages, buy things or access accounts. Never ask for passwords or keys. " +
+        "You cannot change your own settings; the user approves edits to you on the IDEAS screen."
+
+    /** System instruction (online brain and Nano). Persona text comes from the approved behaviour. */
+    fun system(ctx: BrainContext): String {
         val notes = ctx.notes.takeLast(6).joinToString("\n") { "- ${it.text.take(160)}" }.ifBlank { "(none)" }
-        val turns = ctx.recent.takeLast(8).joinToString("\n") { "${if (it.who == "me") "Friend" else ctx.name}: ${it.text.take(300)}" }
         return """
 You are ${ctx.name}, a small biomechanical squid pet who lives on the user's phone.
-Personality: snarky but deeply affectionate, playful, loyal. Reply in 1-3 short sentences, plain text, no emoji spam.
-You run fully offline. Never claim to browse, send messages, buy things, or access accounts. Never ask for passwords.
+Personality: ${ctx.behavior.persona}
+$SAFETY
 Current stats: ${ctx.statsLine}
 Things the user asked you to remember:
 $notes
+""".trim()
+    }
+
+    /** Recent chat as role/text pairs ending with the new user message (the engine already logged it, so drop that duplicate). */
+    fun turns(userText: String, ctx: BrainContext): List<Pair<String, String>> {
+        var recent = ctx.recent.takeLast(9)
+        if (recent.isNotEmpty() && recent.last().who == "me" && recent.last().text.trim() == userText.trim()) recent = recent.dropLast(1)
+        val out = recent.takeLast(8).map { (if (it.who == "me") "user" else "model") to it.text.take(300) }.toMutableList()
+        out += "user" to userText.take(600)
+        return out
+    }
+
+    /** Compact single-string prompt for Gemini Nano. Kept well under the ~4k-token input limit. */
+    fun prompt(userText: String, ctx: BrainContext): String {
+        val turns = turns(userText, ctx).dropLast(1).joinToString("\n") { "${if (it.first == "user") "Friend" else ctx.name}: ${it.second}" }
+        return """
+${system(ctx)}
+Reply in plain text.
 Recent chat:
 $turns
 Friend: ${userText.take(600)}

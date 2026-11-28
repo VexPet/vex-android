@@ -13,12 +13,12 @@ import java.util.Locale
  * Writes encrypted backups to Download/Vex/ on the phone (no storage permission needed),
  * keeps the newest [KEEP], and restores from a file the user picks.
  */
-class BackupManager(private val context: Context, private val store: Store, private val vault: KeyVault) {
+class BackupManager(private val context: Context, private val store: Store, private val vault: KeyVault, private val ideas: IdeaManager? = null) {
     companion object { const val KEEP = 7; const val DIR = "Download/Vex/" }
 
     fun backupNow(): Result<String> = runCatching {
         val pw = vault.getPassword() ?: error("No backup password yet. Say \"set backup password\" first.")
-        val blob = try { BackupCrypto.encrypt(store.exportBundle().toString().toByteArray(), pw) } finally { pw.fill(' ') }
+        val blob = try { BackupCrypto.encrypt(store.exportBundle(ideas?.exportExtras() ?: emptyMap()).toString().toByteArray(), pw) } finally { pw.fill(' ') }
         val name = "vex-backup-" + SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(Date()) + ".vexbak"
         val values = ContentValues().apply {
             put(MediaStore.Downloads.DISPLAY_NAME, name)
@@ -63,7 +63,9 @@ class BackupManager(private val context: Context, private val store: Store, priv
         val plain = try { BackupCrypto.decrypt(blob, password) } catch (e: javax.crypto.AEADBadTagException) {
             error("Wrong password, or the file is damaged.")
         }
-        store.importBundle(org.json.JSONObject(String(plain)))
+        val bundle = org.json.JSONObject(String(plain))
+        store.importBundle(bundle)
+        ideas?.importExtras(bundle)
         "Restored. ${store.notes.size} notes, ${store.chat.size} chat lines. Hello again."
     }
 }

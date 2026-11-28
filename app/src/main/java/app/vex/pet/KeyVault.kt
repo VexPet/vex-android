@@ -28,22 +28,57 @@ class KeyVault(context: Context) {
         return gen.generateKey()
     }
 
+    private fun wrap(plain: ByteArray): String {
+        val c = Cipher.getInstance("AES/GCM/NoPadding"); c.init(Cipher.ENCRYPT_MODE, key())
+        val enc = c.doFinal(plain)
+        return Base64.encodeToString(c.iv + enc, Base64.NO_WRAP)
+    }
+
+    private fun unwrap(stored: String?): ByteArray? = try {
+        val raw = Base64.decode(stored ?: return null, Base64.NO_WRAP)
+        val c = Cipher.getInstance("AES/GCM/NoPadding")
+        c.init(Cipher.DECRYPT_MODE, key(), GCMParameterSpec(128, raw, 0, 12))
+        c.doFinal(raw, 12, raw.size - 12)
+    } catch (_: Exception) { null }
+
     fun hasPassword() = prefs.contains("pw")
 
     fun setPassword(pw: CharArray) {
-        val c = Cipher.getInstance("AES/GCM/NoPadding"); c.init(Cipher.ENCRYPT_MODE, key())
         val bytes = String(pw).toByteArray()
-        val enc = c.doFinal(bytes); bytes.fill(0)
-        prefs.edit().putString("pw", Base64.encodeToString(c.iv + enc, Base64.NO_WRAP)).apply()
+        val s = try { wrap(bytes) } finally { bytes.fill(0) }
+        prefs.edit().putString("pw", s).apply()
     }
 
-    fun getPassword(): CharArray? = try {
-        val raw = Base64.decode(prefs.getString("pw", null) ?: return null, Base64.NO_WRAP)
-        val c = Cipher.getInstance("AES/GCM/NoPadding")
-        c.init(Cipher.DECRYPT_MODE, key(), GCMParameterSpec(128, raw, 0, 12))
-        val plain = c.doFinal(raw, 12, raw.size - 12)
-        String(plain).toCharArray().also { plain.fill(0) }
-    } catch (_: Exception) { null }
+    fun getPassword(): CharArray? {
+        val plain = unwrap(prefs.getString("pw", null)) ?: return null
+        return String(plain).toCharArray().also { plain.fill(0) }
+    }
+
+    // ---- Gemini API key (encrypted by the Keystore key, never logged, never exported in backups) ----
+    fun hasApiKey() = prefs.contains("gk")
+
+    fun setApiKey(key: String) {
+        val bytes = key.trim().toByteArray()
+        val s = try { wrap(bytes) } finally { bytes.fill(0) }
+        prefs.edit().putString("gk", s).apply()
+    }
+
+    fun getApiKey(): String? = unwrap(prefs.getString("gk", null))?.let { String(it).takeIf { s -> s.isNotBlank() } }
+
+    fun clearApiKey() { prefs.edit().remove("gk").putBoolean("online_on", false).apply() }
+
+    /** ON/OFF switch for the online brain; only meaningful when a key is saved. */
+    var onlineEnabled: Boolean
+        get() = prefs.getBoolean("online_on", false) && hasApiKey()
+        set(v) { prefs.edit().putBoolean("online_on", v).apply() }
+
+    /** Short masked hint (last 4 characters) so the screen can show a key is saved without revealing it. */
+    fun apiKeyHint(): String? = getApiKey()?.let { "…" + it.takeLast(4) }
+
+    val config: OnlineConfig = object : OnlineConfig {
+        override val enabled get() = onlineEnabled
+        override fun apiKey() = getApiKey()
+    }
 
     var lastBackupAt: Long
         get() = prefs.getLong("last_backup", 0L)

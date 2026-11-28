@@ -15,3 +15,10 @@ Build (signing secrets live outside the repo):
       -PvexKeystoreProps=/workspace/vex-android-keys/keystore.properties
 
 SDK: /workspace/android-sdk (local.properties). JDK 21. AGP 9.5.3, Kotlin plugin 2.4.10, Gradle 9.9.2 (wrapper).
+
+## v1.1.0: online brain + ideas
+- `Gemini.kt`: `GeminiClient` (REST `generateContent`, key in `x-goog-api-key` header only, models `gemini-3.5-flash-lite` then `gemini-3.1-flash-lite`), injectable `HttpTransport` (fake in tests), `OnlineBrain` (10 s deadline on a daemon thread, per-failure cool-downs, status line), `OnlineIdeaHelper`.
+- Brain order: `OnlineBrain` (on + key + validated network) -> `NanoBrain` -> `RuleBrain`. `Brain.lastSource` names who answered.
+- API key: AES-GCM wrapped by an Android Keystore key (`KeyVault`), never logged, never in backups. INTERNET + ACCESS_NETWORK_STATE are declared only for this.
+- `Behavior.kt` / `Ideas.kt`: data-only self edits (persona, greeting, name, catchphrases, reply rules, allow-listed shortcuts, bounded stat tuning). `Validator` enforces schema/length limits, blocks links, persona topics (keys, permissions, network...), and non-allow-listed shortcut commands. `IdeaManager` keeps pending ideas + versioned history; approval is on-screen only; UNDO restores each edit's stored previous value. Vex's own suggestions are capped (3/day, >=8 chats apart, <5 pending).
+- Tests: `GeminiTest.kt` (mock network), `IdeaTest.kt`.

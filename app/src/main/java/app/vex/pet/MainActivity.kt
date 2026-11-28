@@ -49,8 +49,9 @@ class MainActivity : Activity() {
     private val scope = MainScope()
     private val app get() = VexApp.of(this)
     private val store get() = app.store
-    private lateinit var vault: KeyVault
-    private lateinit var backups: BackupManager
+    private val vault get() = app.vault
+    private val backups get() = app.backup
+    private val ideas get() = app.ideas
     private lateinit var sprites: Sprites
     private lateinit var voice: VoiceController
     private val handler = Handler(Looper.getMainLooper())
@@ -65,6 +66,10 @@ class MainActivity : Activity() {
     private lateinit var notesText: TextView
     private lateinit var notesPane: View
     private lateinit var morePane: View
+    private lateinit var ideasPane: View
+    private lateinit var ideasList: LinearLayout
+    private lateinit var srcText: TextView
+    private var lastSource: String = ""
     private lateinit var brainText: TextView
     private lateinit var input: EditText
     private lateinit var sayBtn: Button
@@ -80,8 +85,6 @@ class MainActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        vault = KeyVault(this)
-        backups = BackupManager(this, store, vault)
         sprites = Sprites(assets)
         voice = VoiceController(this,
             onStatus = { talkBtn.text = it },
@@ -198,7 +201,7 @@ class MainActivity : Activity() {
 
         // tabs
         val tabRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        listOf("CHAT", "NOTES", "MORE").forEachIndexed { i, l ->
+        listOf("CHAT", "NOTES", "IDEAS", "MORE").forEachIndexed { i, l ->
             val b = wire(l) { selectTab(i) }.apply { textSize = 11f; minHeight = dp(36); minimumHeight = dp(36) }
             tabs += b; tabRow.addView(b, lp(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         }
@@ -210,11 +213,14 @@ class MainActivity : Activity() {
         chatScroll = ScrollView(this).apply { addView(chatText) }
         panes.addView(chatScroll)
         notesPane = buildNotesPane(); panes.addView(notesPane)
+        ideasPane = buildIdeasPane(); panes.addView(ideasPane)
         morePane = buildMorePane(); panes.addView(morePane)
         root.addView(panes, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
 
         heard = mono(11f, DIM).apply { visibility = View.GONE; maxLines = 2 }
         root.addView(heard)
+        srcText = mono(10f, DIM).apply { visibility = View.GONE; maxLines = 1 }
+        root.addView(srcText)
 
         // input
         val inRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
@@ -256,6 +262,7 @@ class MainActivity : Activity() {
         col.addView(wire("SET BACKUP PASSWORD") { askBackupPassword() }, lp())
         col.addView(wire("BACKUP NOW") { run("backup now") }, lp())
         col.addView(wire("RESTORE FROM BACKUP") { pickRestore() }, lp())
+        col.addView(wire("ONLINE BRAIN") { showOnlineDialog() }, lp())
         col.addView(wire("CHECK BRAIN") { scope.launch { app.nano.refresh(); renderBrain(); run("brain") } }, lp())
         col.addView(wire("HELP") { run("help") }, lp())
         col.addView(wire("RENAME") { askRename() }, lp())
@@ -270,9 +277,11 @@ class MainActivity : Activity() {
         tab = i
         chatScroll.visibility = if (i == 0) View.VISIBLE else View.GONE
         notesPane.visibility = if (i == 1) View.VISIBLE else View.GONE
-        morePane.visibility = if (i == 2) View.VISIBLE else View.GONE
+        ideasPane.visibility = if (i == 2) View.VISIBLE else View.GONE
+        morePane.visibility = if (i == 3) View.VISIBLE else View.GONE
         tabs.forEachIndexed { j, b -> b.setTextColor(if (j == i) HOT else DIM) }
-        if (i == 2) renderBrain()
+        if (i == 2) renderIdeas()
+        if (i == 3) renderBrain()
     }
 
     private fun applyCompact() {
@@ -294,10 +303,13 @@ class MainActivity : Activity() {
         chatScroll.post { chatScroll.scrollTo(0, chatText.height) } // fullScroll() would steal focus from the input
         notesText.text = if (store.notes.isEmpty()) getString(R.string.no_notes)
             else store.notes.reversed().joinToString("\n") { "• ${it.text}" }
+        renderIdeasBadge()
     }
 
     private fun renderBrain() {
-        brainText.text = "BRAIN: ${app.nano.label}\nVOICE: ${if (android.speech.SpeechRecognizer.isOnDeviceRecognitionAvailable(this)) "on-device" else "system recogniser"}" +
+        brainText.text = "BRAIN: ${app.brainStatus()}" +
+            (if (lastSource.isNotBlank()) "\nLAST ANSWER: $lastSource" else "") +
+            "\nVOICE: ${if (android.speech.SpeechRecognizer.isOnDeviceRecognitionAvailable(this)) "on-device" else "system recogniser"}" +
             "\nFLOATING: ${if (OverlayService.running) "on" else "off"}" +
             "\nBACKUP: ${if (vault.hasPassword()) "password set" else "no password yet"}"
     }
@@ -343,9 +355,149 @@ class MainActivity : Activity() {
         scope.launch {
             val r = try { app.engine.handleAll(lines) } catch (e: Exception) { EngineResult(listOf("Something glitched: ${e.javaClass.simpleName}"), emptySet()) }
             busy = false; sayBtn.isEnabled = true
+            r.source?.let { lastSource = it; srcText.text = "↳ answered by: $it"; srcText.visibility = View.VISIBLE }
             render()
             applyEffects(r.effects)
+            if (lines.any { Commands.parse(it).name == "chat" }) {
+                // Vex may come up with an idea of his own (a few per day at most). Never applied without APPROVE.
+                val p = try { app.engine.maybeSuggest() } catch (_: Exception) { null }
+                if (p != null) { say("I had an idea: ${p.summary()}. Check the IDEAS tab and APPROVE or REJECT."); renderIdeas() }
+            }
         }
+    }
+
+    private fun selectTabHint() { /* the IDEAS tab badge updates in render(); we don't yank the user away from chat */ }
+
+    // ---------- IDEAS ----------
+    private fun buildIdeasPane(): View {
+        val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        ideasList = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        col.addView(ScrollView(this).apply { addView(ideasList) }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
+        col.addView(wire("ASK VEX FOR AN IDEA") { run("suggest") }, lp())
+        return col
+    }
+
+    private fun renderIdeasBadge() {
+        val n = ideas.pending.size
+        tabs.getOrNull(2)?.text = if (n > 0) "IDEAS ($n)" else "IDEAS"
+    }
+
+    private fun renderIdeas() {
+        renderIdeasBadge()
+        val l = ideasList
+        l.removeAllViews()
+        l.addView(mono(11f, DIM).apply {
+            text = "Vex can only change how he talks and how his stats tick. Nothing changes until you tap APPROVE. " +
+                "Type \"idea: …\" in chat, or tap ASK VEX FOR AN IDEA."
+            setPadding(dp(4), dp(2), dp(4), dp(6))
+        })
+        fun card(p: Proposal, buttons: List<Pair<String, () -> Unit>>): View {
+            val c = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL; setPadding(dp(8), dp(6), dp(8), dp(6))
+                background = GradientDrawable().apply { setColor(Color.BLACK); setStroke(dp(1), DIM) }
+            }
+            c.addView(mono(13f, HOT).apply { text = p.summary(); typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD) })
+            c.addView(mono(10f, DIM).apply { text = if (p.source == "you") "from you" else "Vex's own idea" })
+            c.addView(mono(11f, DIM).apply { text = "BEFORE: ${p.before}" })
+            c.addView(mono(11f).apply { text = "AFTER:  ${p.after}" })
+            if (buttons.isNotEmpty()) {
+                val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+                buttons.forEach { (label, act) -> row.addView(wire(label, act), lp(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)) }
+                c.addView(row)
+            }
+            return c
+        }
+        val pend = ideas.pending.toList()
+        if (pend.isEmpty()) l.addView(mono(12f).apply { text = "No ideas waiting.\n"; setPadding(dp(4), dp(4), dp(4), dp(4)) })
+        pend.forEach { p ->
+            l.addView(card(p, listOf(
+                "APPROVE" to {
+                    ideas.approve(p.id).onSuccess { say("Done: ${p.summary()}. You can UNDO it in the history below."); app.changed() }
+                        .onFailure { say("Couldn't apply that: ${it.message}") }
+                    renderIdeas()
+                },
+                "REJECT" to { ideas.reject(p.id); renderIdeas() },
+            )), lp())
+        }
+        val hist = ideas.history.takeLast(15).reversed()
+        if (hist.isNotEmpty()) {
+            l.addView(mono(12f, HOT).apply { text = "HISTORY"; setPadding(dp(4), dp(10), dp(4), dp(2)) })
+            hist.forEach { p ->
+                val undo = if (p.status == Status.APPROVED) listOf("UNDO" to {
+                    ideas.undo(p.id).onSuccess { say("Undone: ${p.summary()}."); app.changed() }.onFailure { say(it.message ?: "Can't undo that.") }
+                    renderIdeas()
+                }) else emptyList()
+                l.addView(card(p, undo).also { v ->
+                    (v as LinearLayout).addView(mono(10f, DIM).apply { text = p.status.name }, 1)
+                }, lp())
+            }
+        }
+    }
+
+    // ---------- ONLINE BRAIN ----------
+    private fun showOnlineDialog() {
+        val pad = dp(16)
+        val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(pad, dp(8), pad, 0) }
+        box.addView(TextView(this).apply {
+            text = getString(R.string.online_msg)
+            textSize = 13f
+        })
+        box.addView(TextView(this).apply {
+            text = "1. Open this page and sign in with Google:\nhttps://aistudio.google.com/apikey\n2. Tap Create API key, then Copy.\n3. Paste it below and tap SAVE KEY."
+            textSize = 13f; setPadding(0, dp(10), 0, dp(6))
+            android.text.util.Linkify.addLinks(this, android.text.util.Linkify.WEB_URLS)
+        })
+        val keyBox = EditText(this).apply {
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+            hint = if (vault.hasApiKey()) "Key saved (${vault.apiKeyHint()}). Paste to replace" else "Paste your Gemini API key"
+            setSingleLine()
+        }
+        box.addView(keyBox)
+        val status = TextView(this).apply { textSize = 12f; setPadding(0, dp(8), 0, dp(4)) }
+        val sw = android.widget.Switch(this).apply {
+            text = "ONLINE BRAIN ON"; isChecked = vault.onlineEnabled; setPadding(0, dp(8), 0, dp(8))
+        }
+        fun refresh(msg: String? = null) { status.text = msg ?: ("Status: " + app.online.status()) }
+        sw.setOnCheckedChangeListener { b, on ->
+            if (on && !vault.hasApiKey()) { b.isChecked = false; refresh("Paste and save a key first."); return@setOnCheckedChangeListener }
+            vault.onlineEnabled = on; app.online.clearError(); refresh(); renderBrain()
+        }
+        box.addView(sw)
+        box.addView(status)
+        val remove = wire("REMOVE KEY") {
+            vault.clearApiKey(); app.online.clearError(); sw.isChecked = false
+            keyBox.hint = "Paste your Gemini API key"; refresh("Key removed from this phone."); renderBrain()
+        }
+        box.addView(remove, lp())
+        refresh()
+        val dlg = AlertDialog.Builder(this).setTitle("ONLINE BRAIN").setView(ScrollView(this).apply { addView(box) })
+            .setPositiveButton("SAVE KEY", null).setNeutralButton("TEST", null).setNegativeButton("CLOSE", null).create()
+        dlg.show()
+        fun storeTypedKey(): Boolean {
+            val typed = keyBox.text.toString().trim().trim('"', '\'')
+            if (typed.isEmpty()) return vault.hasApiKey()
+            if (typed.length < 20 || typed.any { it.isWhitespace() }) { refresh("That doesn't look like an API key (copy the whole thing, no spaces)."); return false }
+            vault.setApiKey(typed); keyBox.text.clear()
+            keyBox.hint = "Key saved (${vault.apiKeyHint()}). Paste to replace"
+            app.online.clearError()
+            return true
+        }
+        fun runTest(enableOnSuccess: Boolean) {
+            if (!storeTypedKey()) { if (!vault.hasApiKey()) refresh("Paste your API key first."); return }
+            refresh("Testing… (up to 10 seconds)")
+            scope.launch {
+                app.online.test().fold(
+                    { hi ->
+                        if (enableOnSuccess) { vault.onlineEnabled = true; sw.isChecked = true }
+                        refresh("OK. Google answered: “$hi”" + if (vault.onlineEnabled) "\nOnline brain is ON." else "\nSwitch it on above to use it.")
+                    },
+                    { e -> refresh("Test failed: ${e.message}. Vex keeps using his offline brain.") },
+                )
+                renderBrain()
+            }
+        }
+        dlg.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener { runTest(true) }
+        dlg.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener { runTest(false) }
     }
 
     private fun applyEffects(fx: Set<Effect>) {
@@ -362,6 +514,7 @@ class MainActivity : Activity() {
             Effect.BACKUP -> doBackup()
             Effect.BACKUP_PASSWORD -> askBackupPassword()
             Effect.RESTORE -> pickRestore()
+            Effect.IDEAS -> { renderIdeas(); selectTabHint() }
             Effect.REFRESH -> app.changed()
         }
     }

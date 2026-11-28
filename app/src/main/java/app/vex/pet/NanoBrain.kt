@@ -20,6 +20,8 @@ class NanoBrain(private val fallback: Brain) : Brain {
     @Volatile var modelName: String = ""; private set
     @Volatile var lastError: String = ""; private set
     private var model: GenerativeModel? = null
+    @Volatile private var src: String = fallback.label
+    override val lastSource: String get() = src
 
     override val label: String
         get() = when (state) {
@@ -71,16 +73,18 @@ class NanoBrain(private val fallback: Brain) : Brain {
     }
 
     override suspend fun reply(userText: String, ctx: BrainContext): String {
-        if (state != State.AVAILABLE) return fallback.reply(userText, ctx)
-        val m = client() ?: return fallback.reply(userText, ctx)
+        suspend fun fb(): String = fallback.reply(userText, ctx).also { src = fallback.lastSource }
+        if (state != State.AVAILABLE) return fb()
+        val m = client() ?: return fb()
         return try {
             val resp = withTimeout(45_000) { m.generateContent(Persona.prompt(userText, ctx)) }
             val text = resp.candidates.firstOrNull()?.text.orEmpty()
-            Persona.clean(text, ctx.name).ifBlank { fallback.reply(userText, ctx) }
+            val cleaned = Persona.clean(text, ctx.name)
+            if (cleaned.isBlank()) fb() else { src = "Gemini Nano on-device"; cleaned }
         } catch (t: Throwable) {
             lastError = describe(t)
             Log.w("Vex", "Nano failed: $lastError")
-            val base = fallback.reply(userText, ctx)
+            val base = fb()
             if (t is GenAiException) "$base (Nano was busy, so that came from my backup brain.)" else base
         }
     }

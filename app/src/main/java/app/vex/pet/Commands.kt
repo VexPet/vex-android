@@ -47,6 +47,10 @@ object Commands {
             low in setOf("overlay on", "show", "come out", "float on screen") -> Command("overlay_on", raw = raw)
             low in setOf("overlay off", "hide", "go away") -> Command("overlay_off", raw = raw)
             low in setOf("clear chat", "clear history") -> Command("clear_chat", raw = raw)
+            low in setOf("ideas", "show ideas", "my ideas", "pending ideas", "list ideas") -> Command("ideas", raw = raw)
+            low in setOf("suggest", "suggest something", "suggest an idea", "give me an idea", "any ideas", "got any ideas", "what would you change") -> Command("idea_ask", raw = raw)
+            low.startsWith("idea:") -> Command("idea", stripPrefix(raw).substring(5).trim(), raw)
+            low.startsWith("suggest ") -> Command("idea", stripPrefix(raw).substring(8).trim(), raw)
             else -> {
                 after("note", "remember", "take a note", "write down")?.let { if (it.isNotBlank()) return Command("note", it, raw) }
                 after("forget")?.let { if (it.isNotBlank()) return Command("forget", it, raw) }
@@ -61,6 +65,8 @@ object Commands {
 • zero g — weightless drift · land — stop floating
 • note <text> / remember <text> · notes · forget last · forget <word>
 • stats / mood · time · brain
+• idea: <change>  or  suggest <change> — propose an edit to ME (you approve it on IDEAS)
+• ideas — what's waiting · suggest — ask me for an idea
 • set backup password · backup now · restore
 • overlay on / off — the floating squid
 • rename <name> · clear chat · help

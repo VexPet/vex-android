@@ -17,6 +17,9 @@ data class PetState(
     var stage: String = "kit",
     var sleeping: Boolean = false,
 ) {
+    /** Approved "stat tuning" edits. Not saved here (it lives in behavior.json); attached by Store. */
+    @Transient var tuning: Tuning = Tuning()
+
     fun toJson(): JSONObject = JSONObject()
         .put("name", name).put("born_at", bornAt).put("last_update", lastUpdate)
         .put("hunger", hunger).put("energy", energy).put("mood", mood).put("bond", bond)
@@ -78,10 +81,12 @@ data class PetState(
         var moodExtra = 0.0
         if (hunger < 25) moodExtra += 4.0
         if (energy < 20) moodExtra += 3.0
-        hunger = clamp(hunger - rates.getValue("hunger") * hours)
-        energy = clamp(energy - rates.getValue("energy") * hours)
-        mood = clamp(mood - rates.getValue("mood") * hours - moodExtra * hours)
-        bond = clamp(bond - rates.getValue("bond") * hours)
+        val t = tuning
+        val eRate = rates.getValue("energy").let { if (it > 0) it * t.energy else it } // sleeping recovery is never slowed
+        hunger = clamp(hunger - rates.getValue("hunger") * t.hunger * hours)
+        energy = clamp(energy - eRate * hours)
+        mood = clamp(mood - (rates.getValue("mood") * hours + moodExtra * hours) * t.mood)
+        bond = clamp(bond - rates.getValue("bond") * t.bond * hours)
         lastUpdate = now
     }
 
@@ -118,8 +123,10 @@ data class PetState(
         if (action == "play" && energy < 12) return "too_tired"
         if (action == "feed" && hunger >= 98) return "full"
         if (sleeping && action == "play") sleeping = false
-        hunger = clamp(hunger + d[0]); energy = clamp(energy + d[1])
-        mood = clamp(mood + d[2]); bond = clamp(bond + d[3])
+        val bst = tuning.boost
+        fun g(x: Double) = if (x > 0) x * bst else x // care helps more/less; costs stay the same
+        hunger = clamp(hunger + g(d[0])); energy = clamp(energy + g(d[1]))
+        mood = clamp(mood + g(d[2])); bond = clamp(bond + g(d[3]))
         carePoints += 1
         return maybeEvolve(now)?.let { "evolved:$it" } ?: action
     }

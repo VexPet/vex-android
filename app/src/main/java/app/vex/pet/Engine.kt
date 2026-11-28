@@ -4,9 +4,9 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
-enum class Effect { ZERO_G, LAND, OVERLAY_ON, OVERLAY_OFF, BACKUP, BACKUP_PASSWORD, RESTORE, ANIM_EAT, ANIM_PET, ANIM_PLAY, ANIM_SLEEP, ANIM_TALK, REFRESH }
+enum class Effect { ZERO_G, LAND, OVERLAY_ON, OVERLAY_OFF, BACKUP, BACKUP_PASSWORD, RESTORE, ANIM_EAT, ANIM_PET, ANIM_PLAY, ANIM_SLEEP, ANIM_TALK, REFRESH, IDEAS }
 
-data class EngineResult(val replies: List<String>, val effects: Set<Effect>)
+data class EngineResult(val replies: List<String>, val effects: Set<Effect>, val source: String? = null)
 
 /** Turns commands into replies + side effects. No Android types, so it is unit-testable. */
 class Engine(
@@ -14,25 +14,79 @@ class Engine(
     var brain: Brain,
     private val clock: () -> Long = System::currentTimeMillis,
     private val brainStatus: () -> String = { brain.label },
+    val ideas: IdeaManager? = null,
+    var helper: IdeaHelper? = null,
 ) {
-    fun context() = BrainContext(store.state.name, store.state.summary(), store.notes.toList(), store.chat.toList())
+    fun context() = BrainContext(
+        store.state.name, store.state.summary(), store.notes.toList(), store.chat.toList(),
+        ideas?.behavior ?: Behavior(),
+    )
+
+    /** After a chat: maybe Vex has an idea of his own (rate limited inside IdeaManager). */
+    suspend fun maybeSuggest(): Proposal? = ideas?.maybeSuggest(helper)
 
     suspend fun handleAll(lines: List<String>): EngineResult {
         val replies = mutableListOf<String>(); val fx = linkedSetOf<Effect>()
-        for (l in lines.take(8)) { val r = handle(l); replies += r.replies; fx += r.effects }
-        return EngineResult(replies, fx)
+        var source: String? = null
+        for (l in lines.take(8)) { val r = handle(l); replies += r.replies; fx += r.effects; if (r.source != null) source = r.source }
+        return EngineResult(replies, fx, source)
     }
 
-    suspend fun handle(input: String): EngineResult {
+    private fun shortcutFor(text: String): Shortcut? {
+        val t = Commands.stripPrefix(text).trim().trimEnd('.', '!', '?').trim()
+        return ideas?.behavior?.shortcuts?.firstOrNull { it.phrase.equals(t, ignoreCase = true) }
+    }
+
+    private fun ruleFor(text: String): ReplyRule? {
+        val t = text.lowercase()
+        return ideas?.behavior?.rules?.firstOrNull { r ->
+            Regex("""(?<![\p{L}\p{N}])${Regex.escape(r.trigger.lowercase())}(?![\p{L}\p{N}])""").containsMatchIn(t)
+        }
+    }
+
+    suspend fun handle(input: String, echo: Boolean = true): EngineResult {
         val cmd = Commands.parse(input)
         if (cmd.name == "empty") return EngineResult(emptyList(), emptySet())
         val now = clock()
         val s = store.state
         s.applyElapsed(now)
-        store.addChat("me", cmd.raw.ifBlank { input })
+        if (echo) store.addChat("me", cmd.raw.ifBlank { input })
         val fx = linkedSetOf(Effect.REFRESH)
         val name = s.name
+        var source: String? = null
+        if (cmd.name == "chat") {
+            shortcutFor(cmd.arg)?.let { sc ->
+                // Approved shortcut: run its (allow-listed, harmless) commands in order.
+                val replies = mutableListOf<String>()
+                for (c in sc.commands.take(Limits.SHORTCUT_CMDS)) {
+                    val r = handle(c, echo = false); replies += r.replies; fx += r.effects
+                }
+                return EngineResult(replies, fx, "your shortcut “${sc.phrase}”")
+            }
+        }
         val reply: String = when (cmd.name) {
+            "idea" -> {
+                val mgr = ideas
+                if (mgr == null) "I can't take ideas yet."
+                else when (val r = mgr.fromUserText(cmd.arg, helper)) {
+                    is ProposeResult.Added -> { fx += Effect.IDEAS; "Idea saved: ${r.proposal.summary()}.\nNothing changes until you open the IDEAS tab and tap APPROVE." }
+                    is ProposeResult.Refused -> r.reason
+                }
+            }
+            "idea_ask" -> {
+                val mgr = ideas
+                if (mgr == null) "I'm out of ideas."
+                else when (val r = mgr.suggestNow(helper)) {
+                    is ProposeResult.Added -> { fx += Effect.IDEAS; "I have one: ${r.proposal.summary()}.\nSee the IDEAS tab to APPROVE or REJECT." }
+                    is ProposeResult.Refused -> r.reason
+                }
+            }
+            "ideas" -> {
+                val n = ideas?.pending?.size ?: 0
+                fx += Effect.IDEAS
+                if (n == 0) "No ideas waiting. Tell me one with \"idea: …\" or say \"suggest\"."
+                else "$n idea${if (n == 1) "" else "s"} waiting on the IDEAS tab:\n" + ideas!!.pending.take(5).joinToString("\n") { "• " + it.summary() }
+            }
             "help" -> Commands.HELP
             "feed", "pet", "play" -> {
                 val r = s.act(cmd.name, now)
@@ -71,13 +125,18 @@ class Engine(
             "clear_chat" -> { store.chat.clear(); "Chat cleared. Fresh start." }
             else -> {
                 fx += Effect.ANIM_TALK
+                val rule = if (s.sleeping) null else ruleFor(cmd.arg)
                 if (s.sleeping) "Mmf… asleep. Say \"wake\" first."
-                else brain.reply(cmd.arg, context()).also { s.bond = PetState.clamp(s.bond + 0.5); s.mood = PetState.clamp(s.mood + 0.5) }
+                else if (rule != null) { source = "your custom reply rule"; rule.reply }
+                else brain.reply(cmd.arg, context()).also {
+                    source = brain.lastSource
+                    s.bond = PetState.clamp(s.bond + 0.5); s.mood = PetState.clamp(s.mood + 0.5)
+                }.also { ideas?.noteChat() }
             }
         }
         store.addChat("vex", reply)
         store.save()
-        return EngineResult(listOf(reply), fx)
+        return EngineResult(listOf(reply), fx, source)
     }
 
     private fun careLine(action: String, r: String): String = when {

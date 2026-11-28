@@ -9,7 +9,7 @@
     <string name="say_hint">Say something…</string>
     <string name="talk">TALK</string>
     <string name="no_notes">No notes yet. Say or type: note buy milk</string>
-    <string name="privacy_line">Your chats, notes and stats stay on this phone. No accounts, no sign-in.</string>
+    <string name="privacy_line">Your chats, notes and stats stay on this phone. No accounts, no sign-in. Only if you turn on ONLINE BRAIN are your chat messages sent to Google (Gemini).</string>
     <string name="overlay_perm_title">Let Vex float?</string>
     <string name="overlay_perm_msg">To hover over your other apps, Vex needs "Display over other apps". Find Vex in the list and switch it on, then come back.</string>
     <string name="open_settings">Open settings</string>
@@ -21,4 +21,5 @@
     <string name="restore_msg">Enter the password used for this backup. It replaces Vex\'s current stats, notes and chat.</string>
     <string name="rename">Rename</string>
     <string name="heard_nothing">Didn\'t catch anything.</string>
+    <string name="online_msg">Optional. With a free Google Gemini key Vex can chat much more cleverly. When it is ON, what you say to Vex, your recent chat and your notes are sent to Google to get a reply. On Google\'s free tier they may use it to improve their products, so keep secrets out of chats. Your key stays encrypted on this phone. If the internet or Google fails, Vex falls back to his on-device brain.</string>
 </resources>
