@@ -7,17 +7,17 @@ Categories:
   - Games
   - Productivity
 License: GPL-3.0-or-later
-AuthorName: <BRAND_HANDLE>
-WebSite: https://github.com/<BRAND_HANDLE>/vex-android
-SourceCode: https://github.com/<BRAND_HANDLE>/vex-android
-IssueTracker: https://github.com/<BRAND_HANDLE>/vex-android/issues
-Changelog: https://github.com/<BRAND_HANDLE>/vex-android/tree/main/fastlane/metadata/android/en-US/changelogs
+AuthorName: VexPet
+WebSite: https://github.com/VexPet/vex-android
+SourceCode: https://github.com/VexPet/vex-android
+IssueTracker: https://github.com/VexPet/vex-android/issues
+Changelog: https://github.com/VexPet/vex-android/tree/main/fastlane/metadata/android/en-US/changelogs
 # Liberapay: <LIBERAPAY_USER>        # once the tip link exists
 
 AutoName: Vex
 
 RepoType: git
-Repo: https://github.com/<BRAND_HANDLE>/vex-android.git
+Repo: https://github.com/VexPet/vex-android.git
 
 Builds:
   - versionName: 1.3.1-foss

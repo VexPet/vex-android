@@ -48,10 +48,10 @@ SDK: /workspace/android-sdk (local.properties). JDK 21. AGP 9.5.3, Kotlin plugin
 
 ## v1.3.1
 - The online (Gemini) brain is free in both flavors when you supply your own API key. Vex Pro no longer gates it; Pro still unlocks extra notes, unlimited ideas and premium packs.
-- Planned public source: GitHub under a new faceless brand handle (`<BRAND_HANDLE>`). Nothing has been created or pushed.
+- Planned public source: [github.com/VexPet/vex-android](https://github.com/VexPet/vex-android). The account and repo have not been created yet.
 
 ## Source
-Public repo (planned): `https://github.com/<BRAND_HANDLE>/vex-android`
+Public repo (planned): `https://github.com/VexPet/vex-android`. The GitHub account and repo have not been created or pushed yet.
 
 ## Licence
 GPL-3.0-or-later (LICENSE). The `play` flavor links Google's proprietary Play Billing and ML Kit libraries under the section 7 additional permission in LICENSE-EXCEPTION.md (draft). Sprites and art are GPL-3.0-or-later too. The sample packs carry their own licences.
