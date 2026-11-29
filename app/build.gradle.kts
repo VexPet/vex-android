@@ -20,8 +20,37 @@ android {
         applicationId = "app.vex.pet"
         minSdk = 31
         targetSdk = 36
-        versionCode = 3
-        versionName = "1.2.0"
+        versionCode = 4
+        versionName = "1.3.0"
+    }
+
+    buildFeatures { buildConfig = true }
+
+    // Two builds from one source tree:
+    //  play = full feature set (Gemini Nano via ML Kit, Google Play Billing; billing stays OFF until the Play Console exists)
+    //  foss = F-Droid build: no Google/proprietary libraries at all, rule-based offline brain by default.
+    flavorDimensions += "dist"
+    productFlavors {
+        create("play") {
+            dimension = "dist"
+            // off  = monetisation disabled, everything unlocked (default until the Play Console org account exists)
+            // demo = local pretend purchases for testing the screens; never talks to Google, never charges
+            // live = real Google Play Billing (needs the Console products set up first)
+            buildConfigField("String", "BILLING_MODE", "\"${(findProperty("vexBilling") as String?) ?: "off"}\"")
+        }
+        create("foss") {
+            dimension = "dist"
+            // Separate app id: F-Droid signs with its own key, so it can never update over a Play/sideloaded install.
+            applicationIdSuffix = ".foss"
+            versionNameSuffix = "-foss"
+            buildConfigField("String", "BILLING_MODE", "\"none\"")
+        }
+    }
+
+    // Reproducible-build friendly: no encrypted Google dependency blob, no VCS info file, stable output.
+    dependenciesInfo {
+        includeInApk = false
+        includeInBundle = false
     }
 
     signingConfigs {
@@ -41,6 +70,7 @@ android {
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
             signingConfigs.findByName("release")?.let { signingConfig = it }
+            vcsInfo.include = false
         }
     }
 
@@ -48,6 +78,8 @@ android {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
+
+    packaging { resources.excludes += setOf("META-INF/version-control-info.textproto", "META-INF/*.version") }
 
     testOptions { unitTests.isReturnDefaultValues = true }
     lint {
@@ -58,7 +90,10 @@ android {
 }
 
 dependencies {
-    implementation("com.google.mlkit:genai-prompt:1.0.0-beta5")
+    // play flavor only (proprietary). Keep each on its own "playImplementation" line: the F-Droid recipe strips them with sed.
+    "playImplementation"("com.google.mlkit:genai-prompt:1.0.0-beta5")
+    "playImplementation"("com.android.billingclient:billing-ktx:9.1.0")
+    // everything below is free software (Apache-2.0)
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.11.0")
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.json:json:20260814")

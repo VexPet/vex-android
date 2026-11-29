@@ -1,0 +1,24 @@
+Vex is a small squid that floats over your other apps. Feed it, pet it and play with it, and it remembers your notes.
+
+<b>Talk to it</b>
+Long-press the squid and speak. Vex answers with a rule-based brain that runs entirely on your phone. No account, no ads, no trackers.
+
+<b>Pocket assistant</b>
+<ul>
+<li>Reminders, to-dos and a daily check-in</li>
+<li>Timers, the torch, battery, app launcher</li>
+<li>Calculator, unit conversion, tip and GST</li>
+<li>Quick capture and share-to-Vex for notes</li>
+</ul>
+
+<b>Packs</b>
+Add skins, personalities, quizzes, routines and shortcuts from simple data files (.vexpack or JSON). Packs can't contain code or ask for permissions, and every pack is checked and shows its SHA-256 before install. Three sample packs are included.
+
+<b>Teach it</b>
+Suggest catchphrases, reply rules and shortcuts. Every change needs your approval and can be undone.
+
+<b>Private by design</b>
+Notes, pets and packs stay on your phone. Encrypted backups (AES-256) go to your Download folder.
+
+<b>Optional online brain (NonFreeNet)</b>
+If you add your own Google Gemini API key, Vex can use Gemini for smarter replies. This is OFF by default, and Vex works fully without it.

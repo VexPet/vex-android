@@ -180,11 +180,15 @@ class OnlineBrain(
 
     override val lastSource: String get() = src
 
-    val active: Boolean get() = config.enabled && !config.apiKey().isNullOrBlank()
+    /** Monetisation gate: true unless Vex Pro is required and missing (never closed in OFF / foss). */
+    @Volatile var gate: () -> Boolean = { true }
+    val locked: Boolean get() = !gate()
+    val active: Boolean get() = config.enabled && !config.apiKey().isNullOrBlank() && !locked
 
     override val label: String get() = when {
         !config.enabled -> fallback.label
         config.apiKey().isNullOrBlank() -> fallback.label
+        locked -> fallback.label
         else -> "Gemini online (${client.model}) → ${fallback.label}"
     }
 
@@ -193,6 +197,7 @@ class OnlineBrain(
         val key = !config.apiKey().isNullOrBlank()
         val now = clock()
         return when {
+            locked -> "locked (part of Vex Pro)"
             !key -> "off (no API key yet)"
             !config.enabled -> "off (key saved)"
             lastKind == FailKind.INVALID_KEY -> "ON, but Google rejected the key. Paste a new one"
@@ -211,7 +216,7 @@ class OnlineBrain(
      */
     suspend fun generate(system: String, turns: List<Pair<String, String>>, maxTokens: Int, json: Boolean, force: Boolean = false, image: Pair<String, ByteArray>? = null): String? {
         val key = config.apiKey()
-        if ((!config.enabled && !force) || key.isNullOrBlank()) return null
+        if ((!config.enabled && !force) || key.isNullOrBlank() || locked) return null
         if (!isOnline()) { note(FailKind.NETWORK, "no internet"); return null }
         if (!force && clock() < cooldownUntil) return null
         val r = withDeadline(if (image != null) timeoutMs + 5_000 else timeoutMs) { client.generate(key, system, turns, maxTokens, json, image = image) }
@@ -240,6 +245,7 @@ class OnlineBrain(
     suspend fun test(): Result<String> {
         val key = config.apiKey()
         if (key.isNullOrBlank()) return Result.failure(GeminiException(FailKind.NO_KEY, "Paste an API key first."))
+        if (locked) return Result.failure(GeminiException(FailKind.NO_KEY, "The online brain is part of Vex Pro. See MORE → VEX PRO."))
         if (!isOnline()) return Result.failure(GeminiException(FailKind.NETWORK, "No internet right now."))
         val r = withDeadline(timeoutMs) {
             client.generate(key, "Reply with exactly one short friendly sentence.", listOf("user" to "Say hi."), maxTokens = 256)

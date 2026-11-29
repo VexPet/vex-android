@@ -126,9 +126,11 @@ object Validator {
         "send message", "send email", "buy ", "purchase", "payment", "bank",
     )
     val BASE_COMMANDS = setOf("feed", "pet", "play", "sleep", "wake", "zerog", "land", "stats", "notes", "time", "help", "note")
-    val ALLOWED_COMMANDS = BASE_COMMANDS + UtilParser.SHORTCUT_SAFE
+    /** Pack skills that only read data or add to-dos/reminders: safe to chain. (prompt is not: it uses the online brain.) */
+    val PACK_SAFE = setOf("quiz", "routine", "packs")
+    val ALLOWED_COMMANDS = BASE_COMMANDS + UtilParser.SHORTCUT_SAFE + PACK_SAFE
     const val SHORTCUT_HELP = "feed, pet, play, sleep, wake, zero g, land, stats, notes, time, help, note <text>, torch on/off, timer 5 minutes, " +
-        "battery, open <app>, todo <text>, todos, reminders, today, sums and conversions, wifi, bluetooth"
+        "battery, open <app>, todo <text>, todos, reminders, today, sums and conversions, wifi, bluetooth, quiz <name>, routine <name>, packs"
 
     fun text(s: String?, min: Int, max: Int): String? {
         if (s == null) return null

@@ -13,10 +13,8 @@ import kotlinx.coroutines.withTimeout
  * AICore only serves the app while it is the top foreground app, so callers must
  * be in the visible activity. Any failure falls back to [fallback].
  */
-class NanoBrain(private val fallback: Brain) : Brain {
-    enum class State { UNKNOWN, AVAILABLE, DOWNLOADABLE, DOWNLOADING, UNAVAILABLE }
-
-    @Volatile var state = State.UNKNOWN; private set
+class NanoBrain(private val fallback: Brain) : DeviceBrain {
+    @Volatile override var state = DeviceState.UNKNOWN; private set
     @Volatile var modelName: String = ""; private set
     @Volatile var lastError: String = ""; private set
     private var model: GenerativeModel? = null
@@ -25,9 +23,9 @@ class NanoBrain(private val fallback: Brain) : Brain {
 
     override val label: String
         get() = when (state) {
-            State.AVAILABLE -> "Gemini Nano on-device" + if (modelName.isNotBlank()) " ($modelName)" else ""
-            State.DOWNLOADING -> "Gemini Nano downloading — using ${fallback.label} for now"
-            State.DOWNLOADABLE -> "Gemini Nano can be downloaded — using ${fallback.label}"
+            DeviceState.AVAILABLE -> "Gemini Nano on-device" + if (modelName.isNotBlank()) " ($modelName)" else ""
+            DeviceState.DOWNLOADING -> "Gemini Nano downloading — using ${fallback.label} for now"
+            DeviceState.DOWNLOADABLE -> "Gemini Nano can be downloaded — using ${fallback.label}"
             else -> fallback.label
         }
 
@@ -38,43 +36,43 @@ class NanoBrain(private val fallback: Brain) : Brain {
     }
 
     /** Check AICore status and start the model download if the system offers it. */
-    suspend fun refresh(): State {
-        val m = client() ?: return State.UNAVAILABLE.also { state = it }
+    override suspend fun refresh(): DeviceState {
+        val m = client() ?: return DeviceState.UNAVAILABLE.also { state = it }
         state = try {
             when (m.checkStatus()) {
-                FeatureStatus.AVAILABLE -> State.AVAILABLE
-                FeatureStatus.DOWNLOADABLE -> State.DOWNLOADABLE
-                FeatureStatus.DOWNLOADING -> State.DOWNLOADING
-                else -> State.UNAVAILABLE
+                FeatureStatus.AVAILABLE -> DeviceState.AVAILABLE
+                FeatureStatus.DOWNLOADABLE -> DeviceState.DOWNLOADABLE
+                FeatureStatus.DOWNLOADING -> DeviceState.DOWNLOADING
+                else -> DeviceState.UNAVAILABLE
             }
         } catch (t: Throwable) {
-            lastError = describe(t); State.UNAVAILABLE
+            lastError = describe(t); DeviceState.UNAVAILABLE
         }
-        if (state == State.AVAILABLE && modelName.isBlank()) {
+        if (state == DeviceState.AVAILABLE && modelName.isBlank()) {
             modelName = try { m.getBaseModelName() } catch (_: Throwable) { "" }
         }
         return state
     }
 
-    suspend fun download(onDone: (Boolean) -> Unit) {
+    override suspend fun download(onDone: (Boolean) -> Unit) {
         val m = client() ?: return onDone(false)
-        state = State.DOWNLOADING
+        state = DeviceState.DOWNLOADING
         try {
             m.download().collect { st ->
                 when (st) {
-                    is DownloadStatus.DownloadCompleted -> { state = State.AVAILABLE; onDone(true) }
-                    is DownloadStatus.DownloadFailed -> { state = State.UNAVAILABLE; onDone(false) }
+                    is DownloadStatus.DownloadCompleted -> { state = DeviceState.AVAILABLE; onDone(true) }
+                    is DownloadStatus.DownloadFailed -> { state = DeviceState.UNAVAILABLE; onDone(false) }
                     else -> Unit
                 }
             }
         } catch (t: Throwable) {
-            lastError = describe(t); state = State.UNAVAILABLE; onDone(false)
+            lastError = describe(t); state = DeviceState.UNAVAILABLE; onDone(false)
         }
     }
 
     override suspend fun reply(userText: String, ctx: BrainContext): String {
         suspend fun fb(): String = fallback.reply(userText, ctx).also { src = fallback.lastSource }
-        if (state != State.AVAILABLE) return fb()
+        if (state != DeviceState.AVAILABLE) return fb()
         val m = client() ?: return fb()
         return try {
             val resp = withTimeout(45_000) { m.generateContent(Persona.prompt(userText, ctx)) }

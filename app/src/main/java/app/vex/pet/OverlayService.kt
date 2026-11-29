@@ -76,7 +76,7 @@ class OverlayService : Service() {
         super.onCreate()
         running = true
         startInForeground()
-        sprites = Sprites(assets)
+        sprites = Sprites(assets) { VexApp.of(this).skinFrames }
         wm = getSystemService(WindowManager::class.java)
         sizePx = (96 * resources.displayMetrics.density).toInt()
         val prefs = getSharedPreferences("overlay", MODE_PRIVATE)

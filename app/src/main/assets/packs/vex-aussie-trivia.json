@@ -1,0 +1,241 @@
+{
+  "format": "vex-pack",
+  "formatVersion": 1,
+  "id": "vex.sample.aussie-trivia",
+  "name": "Aussie Trivia",
+  "version": "1.0.0",
+  "author": "@vex-samples",
+  "licence": "CC-BY-4.0",
+  "description": "Two quick quizzes: Australian animals and space. Plus a quiz-host persona.",
+  "premium": false,
+  "permissions": [],
+  "contents": {
+    "quizzes": [
+      {
+        "title": "Aussie animals",
+        "questions": [
+          {
+            "q": "Which of these Australian animals lays eggs?",
+            "choices": [
+              "Koala",
+              "Platypus",
+              "Wombat",
+              "Kangaroo"
+            ],
+            "answer": 1,
+            "explain": "The echidna does too. They are the only egg-laying mammals."
+          },
+          {
+            "q": "What is a baby kangaroo called?",
+            "choices": [
+              "Cub",
+              "Kit",
+              "Joey",
+              "Pup"
+            ],
+            "answer": 2,
+            "explain": "All baby marsupials are called joeys."
+          },
+          {
+            "q": "What shape is wombat poo?",
+            "choices": [
+              "Round",
+              "Cube",
+              "Spiral",
+              "Flat"
+            ],
+            "answer": 1,
+            "explain": "Wombats leave cube-shaped droppings to mark territory."
+          },
+          {
+            "q": "Koalas mostly eat leaves from which tree?",
+            "choices": [
+              "Eucalyptus",
+              "Wattle",
+              "Banksia",
+              "Fig"
+            ],
+            "answer": 0
+          },
+          {
+            "q": "Which bird is famous for a call that sounds like laughing?",
+            "choices": [
+              "Galah",
+              "Magpie",
+              "Kookaburra",
+              "Lorikeet"
+            ],
+            "answer": 2
+          },
+          {
+            "q": "What is the largest living reptile, found in northern Australia?",
+            "choices": [
+              "Perentie",
+              "Saltwater crocodile",
+              "Freshwater crocodile",
+              "Leatherback turtle"
+            ],
+            "answer": 1
+          },
+          {
+            "q": "Which flightless bird appears on the Australian coat of arms with the kangaroo?",
+            "choices": [
+              "Cassowary",
+              "Emu",
+              "Ostrich",
+              "Brolga"
+            ],
+            "answer": 1
+          },
+          {
+            "q": "In the wild, Tasmanian devils live mostly in which state?",
+            "choices": [
+              "Victoria",
+              "Queensland",
+              "Tasmania",
+              "Western Australia"
+            ],
+            "answer": 2
+          },
+          {
+            "q": "What is a group of kangaroos usually called?",
+            "choices": [
+              "A mob",
+              "A pod",
+              "A herd",
+              "A gang"
+            ],
+            "answer": 0
+          },
+          {
+            "q": "Quokkas are famous residents of which island near Perth?",
+            "choices": [
+              "Kangaroo Island",
+              "Rottnest Island",
+              "Fraser Island",
+              "Phillip Island"
+            ],
+            "answer": 1
+          }
+        ]
+      },
+      {
+        "title": "Space",
+        "questions": [
+          {
+            "q": "What is the closest star to Earth?",
+            "choices": [
+              "Proxima Centauri",
+              "Sirius",
+              "The Sun",
+              "Alpha Centauri A"
+            ],
+            "answer": 2
+          },
+          {
+            "q": "Which is the largest planet in our solar system?",
+            "choices": [
+              "Saturn",
+              "Jupiter",
+              "Neptune",
+              "Earth"
+            ],
+            "answer": 1
+          },
+          {
+            "q": "Which planet is called the Red Planet?",
+            "choices": [
+              "Mars",
+              "Venus",
+              "Mercury",
+              "Jupiter"
+            ],
+            "answer": 0
+          },
+          {
+            "q": "Roughly how long does sunlight take to reach Earth?",
+            "choices": [
+              "8 seconds",
+              "8 minutes",
+              "8 hours",
+              "8 days"
+            ],
+            "answer": 1
+          },
+          {
+            "q": "The Southern Cross on the Australian flag is a…",
+            "choices": [
+              "Planet",
+              "Galaxy",
+              "Constellation",
+              "Comet"
+            ],
+            "answer": 2,
+            "explain": "Its official name is Crux."
+          },
+          {
+            "q": "Which planet has the most famous rings?",
+            "choices": [
+              "Uranus",
+              "Saturn",
+              "Mars",
+              "Venus"
+            ],
+            "answer": 1
+          },
+          {
+            "q": "Who was the first person to walk on the Moon, in 1969?",
+            "choices": [
+              "Buzz Aldrin",
+              "Yuri Gagarin",
+              "Neil Armstrong",
+              "Michael Collins"
+            ],
+            "answer": 2
+          },
+          {
+            "q": "What sits at the centre of the Milky Way?",
+            "choices": [
+              "A supermassive black hole",
+              "A giant star",
+              "Nothing at all",
+              "A white dwarf"
+            ],
+            "answer": 0
+          },
+          {
+            "q": "Which is the hottest planet in our solar system?",
+            "choices": [
+              "Mercury",
+              "Venus",
+              "Mars",
+              "Jupiter"
+            ],
+            "answer": 1,
+            "explain": "Its thick atmosphere traps heat, so it beats Mercury."
+          },
+          {
+            "q": "Gravity on the Moon is about how much of Earth's?",
+            "choices": [
+              "One half",
+              "One sixth",
+              "One tenth",
+              "The same"
+            ],
+            "answer": 1
+          }
+        ]
+      }
+    ],
+    "personas": [
+      {
+        "name": "Quizmaster",
+        "persona": "an excitable quiz show host who loves fun facts and cheers every right answer. Reply in 1-3 short sentences, plain text.",
+        "greeting": "Welcome back, contestant! Say quiz when you're ready."
+      }
+    ],
+    "catchphrases": [
+      "Fun fact incoming."
+    ]
+  }
+}

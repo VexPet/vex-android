@@ -18,10 +18,20 @@ class Engine(
     var helper: IdeaHelper? = null,
     val assistant: Assistant? = null,
     var intents: IntentHelper? = null,
+    val packs: PackManager? = null,
+    val planner: Planner? = null,
+    /** Runs a pack prompt template on the online brain: (system, filled prompt) -> reply, or null when online is off. */
+    var promptRunner: (suspend (String, String) -> String?)? = null,
 ) {
+    private var quiz: QuizSession? = null
+    val quizActive get() = quiz != null
+
+    /** Your approved IDEAS behaviour plus whatever the enabled packs add (yours always wins). */
+    fun behavior(): Behavior = (ideas?.behavior ?: Behavior()).let { packs?.merge(it) ?: it }
+
     fun context() = BrainContext(
         store.state.name, store.state.summary(), store.notes.toList(), store.chat.toList(),
-        ideas?.behavior ?: Behavior(),
+        behavior(),
     )
 
     /** After a chat: maybe Vex has an idea of his own (rate limited inside IdeaManager). */
@@ -37,12 +47,12 @@ class Engine(
 
     private fun shortcutFor(text: String): Shortcut? {
         val t = Commands.stripPrefix(text).trim().trimEnd('.', '!', '?').trim()
-        return ideas?.behavior?.shortcuts?.firstOrNull { it.phrase.equals(t, ignoreCase = true) }
+        return behavior().shortcuts.firstOrNull { it.phrase.equals(t, ignoreCase = true) }
     }
 
     private fun ruleFor(text: String): ReplyRule? {
         val t = text.lowercase()
-        return ideas?.behavior?.rules?.firstOrNull { r ->
+        return behavior().rules.firstOrNull { r ->
             Regex("""(?<![\p{L}\p{N}])${Regex.escape(r.trigger.lowercase())}(?![\p{L}\p{N}])""").containsMatchIn(t)
         }
     }
@@ -57,6 +67,18 @@ class Engine(
         val fx = linkedSetOf(Effect.REFRESH)
         val name = s.name
         var source: String? = null
+        // A running quiz takes single-letter answers, "skip" and "stop quiz".
+        quiz?.let { q ->
+            val low = Commands.stripPrefix(cmd.raw).trim().lowercase().trimEnd('.', '!')
+            val ans = QuizSession.parseAnswer(low, q.current()?.choices?.size ?: 0)
+            val text = when {
+                cmd.name == "quiz_stop" || low in setOf("stop", "quit", "end") -> { quiz = null; "Quiz stopped at ${q.score}/${q.index}." }
+                low in setOf("skip", "pass", "next", "dunno", "no idea") -> step(q, -1)
+                ans != null -> step(q, ans)
+                else -> null
+            }
+            if (text != null) { store.addChat("vex", text); store.save(); return EngineResult(listOf(text), fx, "pack quiz “${q.title}”") }
+        }
         if (cmd.name == "chat") {
             shortcutFor(cmd.arg)?.let { sc ->
                 // Approved shortcut: run its (allow-listed, harmless) commands in order.
@@ -66,7 +88,8 @@ class Engine(
                     if (Commands.parse(c).name !in Validator.ALLOWED_COMMANDS) continue
                     val r = handle(c, echo = false); replies += r.replies; fx += r.effects; acts += r.actions.filter { !it.risky }
                 }
-                return EngineResult(replies, fx, "your shortcut “${sc.phrase}”", acts)
+                val mine = ideas?.behavior?.shortcuts?.contains(sc) ?: true
+                return EngineResult(replies, fx, "${if (mine) "your" else "pack"} shortcut “${sc.phrase}”", acts)
             }
         }
         if (assistant != null) {
@@ -115,6 +138,12 @@ class Engine(
                 else "$n idea${if (n == 1) "" else "s"} waiting on the IDEAS tab:\n" + ideas!!.pending.take(5).joinToString("\n") { "• " + it.summary() }
             }
             "help" -> Commands.HELP
+            "packs" -> packsLine()
+            "quiz" -> startQuiz(cmd.arg).also { source = "pack quiz" }
+            "quiz_stop" -> "No quiz running. Say \"quiz\" to see what's available."
+            "routine" -> runRoutine(cmd.arg, now).also { if (it.second) { fx += Effect.PLAN; source = "pack routine" } }.first
+            "prompt" -> runPrompt(cmd.arg).also { source = it.second }.first
+            "use_persona" -> usePersona(cmd.arg).also { if (it.startsWith("Done")) fx += Effect.IDEAS }
             "feed", "pet", "play" -> {
                 val r = s.act(cmd.name, now)
                 fx += when (cmd.name) { "feed" -> Effect.ANIM_EAT; "pet" -> Effect.ANIM_PET; else -> Effect.ANIM_PLAY }
@@ -154,7 +183,7 @@ class Engine(
                 fx += Effect.ANIM_TALK
                 val rule = if (s.sleeping) null else ruleFor(cmd.arg)
                 if (s.sleeping) "Mmf… asleep. Say \"wake\" first."
-                else if (rule != null) { source = "your custom reply rule"; rule.reply }
+                else if (rule != null) { source = if (ideas?.behavior?.rules?.contains(rule) != false) "your custom reply rule" else "pack reply rule"; rule.reply }
                 else brain.reply(cmd.arg, context()).also {
                     source = brain.lastSource
                     s.bond = PetState.clamp(s.bond + 0.5); s.mood = PetState.clamp(s.mood + 0.5)
@@ -164,6 +193,93 @@ class Engine(
         store.addChat("vex", reply)
         store.save()
         return EngineResult(listOf(reply), fx, source)
+    }
+
+    // ---------- pack skills ----------
+    private fun step(q: QuizSession, choice: Int): String {
+        val fb = q.answer(choice)
+        if (q.done) { quiz = null; store.state.mood = PetState.clamp(store.state.mood + 3); return fb + "\n" + q.summary() }
+        return fb + "\n\n" + q.ask()
+    }
+
+    private fun <T> find(list: List<Pair<Pack, T>>, arg: String, title: (T) -> String): Pair<Pack, T>? {
+        val a = arg.trim().lowercase().removePrefix("the ").trim()
+        if (a.isEmpty()) return null
+        return list.firstOrNull { title(it.second).lowercase() == a }
+            ?: list.firstOrNull { title(it.second).lowercase().startsWith(a) }
+            ?: list.firstOrNull { title(it.second).lowercase().contains(a) }
+    }
+
+    private fun noPacks(what: String) = "No $what yet. Add packs in MORE → PACKS (there are free samples there)."
+
+    private fun packsLine(): String {
+        val p = packs ?: return noPacks("packs")
+        if (p.installed.isEmpty()) return noPacks("packs")
+        return "Your packs:\n" + p.installed.joinToString("\n") { e ->
+            "• ${e.pack.name} ${e.pack.version} — " + when {
+                !e.enabled -> "off"
+                !p.isUnlocked(e.pack) -> "locked (premium)"
+                else -> e.pack.contentsLine()
+            }
+        } + "\nTry: quiz · routines · prompts · personas"
+    }
+
+    private fun startQuiz(arg: String): String {
+        val all = packs?.quizzes().orEmpty()
+        if (all.isEmpty()) return noPacks("quizzes")
+        val hit = if (arg.isBlank()) (if (all.size == 1) all[0] else null) else find(all, arg) { it.title }
+            ?: return "I don't have a quiz called \"$arg\". Quizzes: " + all.joinToString(", ") { it.second.title }
+        if (hit == null) return "Pick one: " + all.joinToString(", ") { "quiz ${it.second.title}" }
+        val qs = hit.second.questions.shuffled(java.util.Random(clock())).take(10)
+        val q = QuizSession(hit.second.title, qs)
+        quiz = q
+        return "${hit.second.title} (from ${hit.first.name}). ${qs.size} questions. Go!\n\n" + q.ask()
+    }
+
+    private fun runRoutine(arg: String, now: Long): Pair<String, Boolean> {
+        val all = packs?.routines().orEmpty()
+        if (all.isEmpty()) return noPacks("routines") to false
+        if (arg.isBlank()) return ("Routines: " + all.joinToString(", ") { it.second.title } + ". Say \"routine <name>\" to start one.") to false
+        val (pack, r) = find(all, arg) { it.title } ?: return ("No routine called \"$arg\". Routines: " + all.joinToString(", ") { it.second.title }) to false
+        val pl = planner ?: return "My planner isn't ready." to false
+        val added = r.todos.mapNotNull { pl.addTodo(it) }
+        val zone = java.time.ZoneId.systemDefault()
+        val nowZ = java.time.Instant.ofEpochMilli(now).atZone(zone)
+        val rems = r.reminders.map { rr ->
+            var at = nowZ.withHour(rr.hour).withMinute(rr.minute).withSecond(0).withNano(0)
+            if (!at.isAfter(nowZ)) at = at.plusDays(1)
+            pl.addReminder(at.toInstant().toEpochMilli(), rr.text)
+        }
+        val lines = mutableListOf("Started “${r.title}” (from ${pack.name}).")
+        if (added.isNotEmpty()) lines += "Added ${added.size} to-do${if (added.size == 1) "" else "s"}: " + added.joinToString("; ") { it.text }
+        rems.forEach { lines += "Reminder: ${it.text} at ${Assistant.fmtTime(java.time.Instant.ofEpochMilli(it.at).atZone(zone).hour, java.time.Instant.ofEpochMilli(it.at).atZone(zone).minute)}" +
+            if (java.time.Instant.ofEpochMilli(it.at).atZone(zone).toLocalDate() != nowZ.toLocalDate()) " tomorrow" else "" }
+        return lines.joinToString("\n") to true
+    }
+
+    private suspend fun runPrompt(arg: String): Pair<String, String?> {
+        val all = packs?.prompts().orEmpty()
+        if (all.isEmpty()) return noPacks("prompt templates") to null
+        if (arg.isBlank()) return ("Prompts: " + all.joinToString(", ") { it.second.name } + ". Say \"prompt <name>: <your text>\".") to null
+        val name = arg.substringBefore(':').trim()
+        val input = if (arg.contains(':')) arg.substringAfter(':').trim() else ""
+        val (pack, t) = find(all, name) { it.name } ?: return ("No prompt called \"$name\". Prompts: " + all.joinToString(", ") { it.second.name }) to null
+        if (input.isBlank()) return "Say \"prompt ${t.name}: <your text>\"." to null
+        val runner = promptRunner
+        val reply = if (runner == null) null else try { runner(Persona.system(context()), t.template.replace("{input}", input.take(600))) } catch (_: Exception) { null }
+        if (reply.isNullOrBlank()) return "“${t.name}” is an online-brain skill. Turn on ONLINE BRAIN in MORE to use it." to null
+        return Persona.clean(reply, store.state.name) to "Gemini online (prompt “${t.name}” from ${pack.name})"
+    }
+
+    private fun usePersona(arg: String): String {
+        val all = packs?.personas().orEmpty()
+        if (all.isEmpty()) return noPacks("personas")
+        if (arg.isBlank()) return "Personas: " + all.joinToString(", ") { it.second.name } + ". Say \"use persona <name>\". (UNDO is on the IDEAS tab.)"
+        val (pack, p) = find(all, arg) { it.name } ?: return "No persona called \"$arg\". Personas: " + all.joinToString(", ") { it.second.name }
+        val mgr = ideas ?: return "I can't change personas yet."
+        return mgr.applyPreset(p.persona, p.greeting, "pack ${pack.name}").fold(
+            { if (it == "already") "I'm already ${p.name}." else "Done. I'm now ${p.name} (from ${pack.name}). Undo any time on the IDEAS tab → HISTORY." },
+            { "Couldn't switch: ${it.message}" })
     }
 
     private fun nowLabel(now: Long): String =

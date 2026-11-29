@@ -51,7 +51,17 @@ object Commands {
             low in setOf("suggest", "suggest something", "suggest an idea", "give me an idea", "any ideas", "got any ideas", "what would you change") -> Command("idea_ask", raw = raw)
             low.startsWith("idea:") -> Command("idea", stripPrefix(raw).substring(5).trim(), raw)
             low.startsWith("suggest ") -> Command("idea", stripPrefix(raw).substring(8).trim(), raw)
+            low in setOf("packs", "my packs", "list packs", "show packs") -> Command("packs", raw = raw)
+            low in setOf("quiz", "quiz me", "trivia", "quizzes") -> Command("quiz", raw = raw)
+            low in setOf("stop quiz", "end quiz", "quit quiz") -> Command("quiz_stop", raw = raw)
+            low in setOf("routines", "list routines", "routine") -> Command("routine", raw = raw)
+            low in setOf("prompts", "list prompts", "prompt") -> Command("prompt", raw = raw)
+            low in setOf("personas", "list personas", "use persona") -> Command("use_persona", raw = raw)
             else -> {
+                after("quiz me on", "quiz", "trivia", "start quiz", "play quiz")?.let { if (it.isNotBlank()) return Command("quiz", it, raw) }
+                after("start routine", "run routine", "routine")?.let { if (it.isNotBlank()) return Command("routine", it, raw) }
+                after("prompt")?.let { if (it.isNotBlank()) return Command("prompt", it, raw) }
+                after("use persona", "persona preset")?.let { if (it.isNotBlank()) return Command("use_persona", it, raw) }
                 UtilParser.classify(t)?.let { return it }
                 after("note", "remember", "take a note", "write down")?.let { if (it.isNotBlank()) return Command("note", it, raw) }
                 after("forget")?.let { if (it.isNotBlank()) return Command("forget", it, raw) }
@@ -75,6 +85,7 @@ object Commands {
 • open Spotify · call Dave · text Mum saying on my way (I open the dialer/SMS, you press send)
 • 12*7+3 · 15% of 80 · tip 15% on 80 · add gst 100 · remove gst 110
 • convert 5 km to miles · 30 c to f · 100 usd to aud
+• packs — what your packs add · quiz / quiz <name> · routine <name> · prompt <name>: <text> · use persona <name>
 • set backup password · backup now · restore
 • overlay on / off — the floating squid
 • rename <name> · clear chat · help

@@ -6,7 +6,7 @@ import android.os.Looper
 
 class VexApp : Application() {
     lateinit var store: Store; private set
-    lateinit var nano: NanoBrain; private set
+    lateinit var nano: DeviceBrain; private set
     lateinit var engine: Engine; private set
     lateinit var vault: KeyVault; private set
     lateinit var ideas: IdeaManager; private set
@@ -14,6 +14,10 @@ class VexApp : Application() {
     lateinit var backup: BackupManager; private set
     lateinit var planner: Planner; private set
     lateinit var rates: Rates; private set
+    lateinit var packs: PackManager; private set
+    lateinit var monetiser: Monetiser; private set
+    /** Decoded sprite frames of the active skin pack (pose -> frames), or empty for the built-in squid. */
+    @Volatile var skinFrames: Map<String, List<android.graphics.Bitmap>> = emptyMap(); private set
     private val listeners = mutableSetOf<() -> Unit>()
     private val main = Handler(Looper.getMainLooper())
 
@@ -22,15 +26,42 @@ class VexApp : Application() {
         store = Store(filesDir)
         vault = KeyVault(this)
         ideas = IdeaManager(filesDir, store)
-        nano = NanoBrain(RuleBrain())
+        nano = Flavor.deviceBrain(RuleBrain())
         online = OnlineBrain(vault.config, GeminiClient(), nano, ::hasInternet)
         planner = Planner(filesDir)
         rates = Rates(cacheDir, UrlTransport(), isOnline = ::hasInternet)
+        val mode = BillingMode.of(BuildConfig.BILLING_MODE)
+        monetiser = Monetiser(mode, Flavor.billing(this, mode), Entitlements(java.io.File(filesDir, "entitlements.json")))
+        packs = PackManager(filesDir, appVersion = BuildConfig.VERSION_CODE)
+        packs.unlocked = { p -> Flavor.ALL_PACKS_FREE || monetiser.packUnlocked(p.premium, p.productId) }
+        online.gate = { monetiser.allows(Feature.ONLINE_BRAIN) }
+        ideas.dailyCap = { monetiser.ideasPerDay() }
         val assistant = Assistant(planner, rates, reminderHint = { reminderHint() })
         engine = Engine(store, online, ideas = ideas, helper = OnlineIdeaHelper(online), brainStatus = { brainStatus() },
-            assistant = assistant, intents = OnlineIntentHelper(online))
-        backup = BackupManager(this, store, vault, ideas, planner)
+            assistant = assistant, intents = OnlineIntentHelper(online), packs = packs, planner = planner,
+            promptRunner = { system, prompt -> if (online.active) online.generate(system, listOf("user" to prompt), 700, json = false) else null })
+        backup = BackupManager(this, store, vault, ideas, planner, packs)
+        monetiser.onChange = { applyTier(); packsChanged() }
+        applyTier()
+        applySkin()
         Alarms.channels(this)
+    }
+
+    private fun applyTier() { store.maxNotes = monetiser.notesLimit() }
+
+    /** Call after any pack install/enable/remove: refreshes the skin and tells open screens. */
+    fun packsChanged() { applySkin(); changed() }
+
+    private fun applySkin() {
+        val p = packs.activeSkin()
+        val before = Skin.generation
+        Skin.apply(p?.skin, p?.id)
+        if (Skin.generation != before || (p != null && skinFrames.isEmpty() && p.skin?.sprites?.isNotEmpty() == true)) {
+            val imgs = if (p?.skin?.sprites?.isNotEmpty() == true) packs.skinImages() else emptyMap()
+            skinFrames = p?.skin?.sprites?.mapValues { (_, files) ->
+                files.mapNotNull { f -> imgs[f]?.let { b -> android.graphics.BitmapFactory.decodeByteArray(b, 0, b.size) } }
+            }?.filterValues { it.isNotEmpty() } ?: emptyMap()
+        }
     }
 
     private fun reminderHint(): String? = when {
@@ -42,7 +73,7 @@ class VexApp : Application() {
 
     /** Full brain line for MORE / the "brain" command. */
     fun brainStatus(): String =
-        "online ${online.status()} · then ${nano.label}"
+        "online ${online.status()} · then ${nano.label}" + if (Flavor.ID == "foss") " (free software build)" else ""
 
     fun hasInternet(): Boolean = try {
         val cm = getSystemService(android.net.ConnectivityManager::class.java)

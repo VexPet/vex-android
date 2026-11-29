@@ -1,0 +1,30 @@
+{
+  "format": "vex-pack",
+  "formatVersion": 1,
+  "id": "vex.sample.neon-reef",
+  "name": "Neon Reef",
+  "version": "1.0.0",
+  "author": "@vex-samples",
+  "licence": "GPL-3.0-or-later",
+  "description": "A cyan and coral reef look for Vex, with a dreamy reef persona.",
+  "premium": false,
+  "permissions": [],
+  "contents": {
+    "skin": {
+      "colors": { "primary": "#3DF2FF", "accent": "#FF7AD9", "dim": "#1B6F80", "background": "#030A12" },
+      "font": "sans",
+      "sprites": {
+        "hover": ["images/hover_0.webp", "images/hover_1.webp", "images/hover_2.webp", "images/hover_3.webp", "images/hover_4.webp", "images/hover_5.webp", "images/hover_6.webp", "images/hover_7.webp"],
+        "float": ["images/float_0.webp", "images/float_1.webp", "images/float_2.webp", "images/float_3.webp", "images/float_4.webp", "images/float_5.webp", "images/float_6.webp", "images/float_7.webp"],
+        "talk": ["images/talk_0.webp", "images/talk_1.webp", "images/talk_2.webp", "images/talk_3.webp"]
+      }
+    },
+    "personas": [
+      { "name": "Reef drifter", "persona": "calm, dreamy and gently funny, like a squid drifting on a warm reef current. Reply in 1-3 short sentences, plain text.", "greeting": "Bloop. The reef missed you." }
+    ],
+    "catchphrases": ["Bloop.", "Drifting, not lost."],
+    "rules": [
+      { "trigger": "reef", "reply": "Warm water, bright coral, zero emails. My kind of place." }
+    ]
+  }
+}

@@ -39,10 +39,10 @@ abstract class VexSheet : Activity() {
     protected val app get() = VexApp.of(this)
     protected val scope = MainScope()
     protected fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
-    protected fun text(size: Float, color: Int = MainActivity.GREEN) = TextView(this).apply { typeface = Typeface.MONOSPACE; textSize = size; setTextColor(color) }
+    protected fun text(size: Float, color: Int = MainActivity.GREEN) = TextView(this).apply { typeface = Skin.typeface(); textSize = size; setTextColor(color) }
     protected fun btn(label: String, onClick: () -> Unit) = Button(this).apply {
-        text = label; isAllCaps = true; typeface = Typeface.MONOSPACE; textSize = 12f; setTextColor(MainActivity.GREEN)
-        background = GradientDrawable().apply { setColor(Color.BLACK); setStroke(dp(1), MainActivity.GREEN); cornerRadius = dp(3).toFloat() }
+        text = label; isAllCaps = true; typeface = Skin.typeface(); textSize = 12f; setTextColor(MainActivity.GREEN)
+        background = GradientDrawable().apply { setColor(Skin.background); setStroke(dp(1), MainActivity.GREEN); cornerRadius = dp(3).toFloat() }
         minHeight = dp(44); minimumHeight = dp(44); stateListAnimator = null
         setOnClickListener { onClick() }
     }
@@ -51,7 +51,7 @@ abstract class VexSheet : Activity() {
         b.forEach { addView(it, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { setMargins(dp(2), dp(2), dp(2), dp(2)) }) }
     }
     protected fun column() = LinearLayout(this).apply {
-        orientation = LinearLayout.VERTICAL; setPadding(dp(12), dp(12), dp(12), dp(12)); setBackgroundColor(Color.BLACK)
+        orientation = LinearLayout.VERTICAL; setPadding(dp(12), dp(12), dp(12), dp(12)); setBackgroundColor(Skin.background)
         minimumWidth = (resources.displayMetrics.widthPixels * 0.85).toInt()
     }
     protected fun toast(s: String) = Toast.makeText(this, s, Toast.LENGTH_SHORT).show()
@@ -80,7 +80,7 @@ class QuickCaptureActivity : VexSheet() {
         val col = column()
         col.addView(text(15f, MainActivity.HOT).apply { text = "QUICK CAPTURE" })
         field = EditText(this).apply {
-            hint = "Type a note or to-do…"; setHintTextColor(MainActivity.DIM); setTextColor(MainActivity.GREEN); typeface = Typeface.MONOSPACE
+            hint = "Type a note or to-do…"; setHintTextColor(MainActivity.DIM); setTextColor(MainActivity.GREEN); typeface = Skin.typeface()
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES or InputType.TYPE_TEXT_FLAG_MULTI_LINE; minLines = 2
         }
         col.addView(field)
@@ -160,7 +160,17 @@ class ShareActivity : VexSheet() {
         super.onCreate(savedInstanceState)
         val i = intent
         if (i?.action != Intent.ACTION_SEND) { finish(); return }
-        sharedText = i.getStringExtra(Intent.EXTRA_TEXT)?.take(20_000).orEmpty()
+        // A shared pack file (.vexpack / .json) or pasted pack JSON goes to the PACKS screen, which validates it.
+        @Suppress("DEPRECATION") val anyStream: Uri? = i.getParcelableExtra(Intent.EXTRA_STREAM)
+        if (anyStream != null && i.type?.startsWith("image/") != true) {
+            startActivity(Intent(this, PacksActivity::class.java).setData(anyStream).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION))
+            finish(); return
+        }
+        val txt = i.getStringExtra(Intent.EXTRA_TEXT).orEmpty()
+        if (txt.length <= PackLimits.MAX_MANIFEST && txt.trimStart().startsWith("{") && txt.contains("\"vex-pack\"")) {
+            startActivity(Intent(this, PacksActivity::class.java).putExtra(PacksActivity.EXTRA_PACK_TEXT, txt)); finish(); return
+        }
+        sharedText = txt.take(20_000)
         subject = i.getStringExtra(Intent.EXTRA_SUBJECT)
         @Suppress("DEPRECATION")
         val stream: Uri? = if (i.type?.startsWith("image/") == true) i.getParcelableExtra(Intent.EXTRA_STREAM) else null

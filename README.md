@@ -11,8 +11,11 @@ Phone-only Vex: native Kotlin, no AndroidX UI libs, minSdk 31, target 36. Packag
 
 Build (signing secrets live outside the repo):
 
-    ./gradlew :app:testDebugUnitTest :app:lintRelease :app:assembleRelease \
-      -PvexKeystoreProps=/workspace/vex-android-keys/keystore.properties
+    ./gradlew :app:testPlayDebugUnitTest :app:testFossDebugUnitTest \
+      :app:assemblePlayRelease :app:assembleFossRelease \
+      -PvexKeystoreProps=/path/to/keystore.properties
+
+Without `-PvexKeystoreProps`, release builds are unsigned (F-Droid signs its own).
 
 SDK: /workspace/android-sdk (local.properties). JDK 21. AGP 9.5.3, Kotlin plugin 2.4.10, Gradle 9.9.2 (wrapper).
 
@@ -31,3 +34,17 @@ SDK: /workspace/android-sdk (local.properties). JDK 21. AGP 9.5.3, Kotlin plugin
 - `Sheets.kt`: `QuickCaptureActivity` (long-press the overlay) and `ShareActivity` (ACTION_SEND text/image).
 - Online brain: `OnlineIntentHelper` rewrites fuzzy requests into one canonical command line, which must parse to a utility command (never cancel-all, ideas, backup, rename...) before it runs. IDEAS shortcuts may chain only `UtilParser.SHORTCUT_SAFE` (no call/sms/volume/cancel).
 - Tests: `UtilTest.kt` (fixed Sydney clock, mock HTTP).
+
+## v1.3.0: packs + two flavors
+- **Flavors** (dimension `dist`):
+  - `play` (`app.vex.pet`): everything, including Gemini Nano (ML Kit) and Google Play Billing, with monetisation OFF by default (see MONETISATION.md).
+  - `foss` (`app.vex.pet.foss`, version `x.y.z-foss`): no Google or proprietary libraries, no trackers, all packs free, rule-based brain by default. The optional Gemini online brain is plain HTTPS, OFF until you add your own key, and labelled NonFreeNet.
+  - Proprietary dependencies are declared with `playImplementation` on their own lines so F-Droid can strip them.
+- `DeviceBrain.kt` (interface) with `NanoBrain` in `src/play` and `OfflineDeviceBrain` in main. `Flavor.kt` lives in each flavor source set.
+- `Packs.kt`: `PackReader` (strict schema, zip safety, image sniffing, SHA-256), `PackManager` (install/enable/remove, merge with IDEAS behaviour, backups), `Skin` and `QuizSession`. `PacksActivity` is the PACKS screen. Import by share or file picker. Authoring guide: PACKS.md. Samples: `packs/src` built by `tools/build_packs.py`.
+- `Monetise.kt`: `BillingGateway` (`NoBilling`, `DemoBilling`, `PlayBilling` in `src/play`), `Entitlements` (local cache) and `Monetiser` (tiers, grace, restore).
+- Tests: `PackTest.kt`, `MonetiseTest.kt`, and `src/testPlay|testFoss/FlavorSeparationTest.kt`.
+- Reproducible builds: no VCS info or dependency metadata in the APK, deterministic packs. F-Droid: see SUBMIT-TO-FDROID.md and `fdroid/app.vex.pet.foss.yml`.
+
+## Licence
+GPL-3.0-or-later (LICENSE). The `play` flavor links Google's proprietary Play Billing and ML Kit libraries under the section 7 additional permission in LICENSE-EXCEPTION.md (draft). Sprites and art are GPL-3.0-or-later too. The sample packs carry their own licences.

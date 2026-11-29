@@ -44,9 +44,10 @@ class MainActivity : Activity() {
         private const val REQ_MIC = 11
         private const val REQ_NOTIF = 12
         private const val REQ_RESTORE = 21
-        val GREEN = Color.rgb(0x33, 0xFF, 0x66)
-        val HOT = Color.rgb(0xB6, 0xFF, 0x3D)
-        val DIM = Color.rgb(0x1E, 0x7A, 0x3A)
+        // Colours come from the active skin pack (default: Vex green on black).
+        val GREEN: Int get() = Skin.primary
+        val HOT: Int get() = Skin.accent
+        val DIM: Int get() = Skin.dim
     }
 
     private val scope = MainScope()
@@ -88,11 +89,12 @@ class MainActivity : Activity() {
     private var busy = false
     private var pose = "hover"; private var poseUntil = 0L; private var frame = 0; private var facingRight = true
     private var pendingTalk = false
-    private val onChange = { render() }
+    private var skinGen = Skin.generation
+    private val onChange = { if (Skin.generation != skinGen) recreate() else render() }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        sprites = Sprites(assets)
+        sprites = Sprites(assets) { VexApp.of(this).skinFrames }
         voice = VoiceController(this,
             onStatus = { talkBtn.text = it },
             onPartial = { heard.text = "“$it”"; heard.visibility = View.VISIBLE },
@@ -126,12 +128,14 @@ class MainActivity : Activity() {
     override fun onResume() {
         super.onResume()
         OverlayService.appInFront = true
+        if (Skin.generation != skinGen) { recreate(); return }
         store.state.applyElapsed(System.currentTimeMillis()); store.save(); render()
         runCatching { Alarms.sync(this) }
+        if (app.monetiser.gating) scope.launch { app.monetiser.refresh() }
         handler.post(animTick)
         scope.launch {
             val st = app.nano.refresh()
-            if (st == NanoBrain.State.DOWNLOADABLE && !getPreferences(MODE_PRIVATE).getBoolean("nano_dl_asked", false)) {
+            if (st == DeviceState.DOWNLOADABLE && !getPreferences(MODE_PRIVATE).getBoolean("nano_dl_asked", false)) {
                 getPreferences(MODE_PRIVATE).edit().putBoolean("nano_dl_asked", true).apply()
                 app.nano.download { ok -> runOnUiThread { say(if (ok) "Gemini Nano is ready. My on-device brain just got bigger." else "Gemini Nano didn't download. I'll keep using my simple offline brain."); renderBrain() } }
             }
@@ -165,11 +169,11 @@ class MainActivity : Activity() {
     // ---------- UI ----------
     private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
     private fun mono(size: Float, color: Int = GREEN) = TextView(this).apply {
-        typeface = Typeface.MONOSPACE; textSize = size; setTextColor(color)
+        typeface = Skin.typeface(); textSize = size; setTextColor(color)
     }
     private fun wire(label: String, onClick: () -> Unit) = Button(this).apply {
-        text = label; isAllCaps = true; typeface = Typeface.MONOSPACE; textSize = 13f; setTextColor(GREEN)
-        background = GradientDrawable().apply { setColor(Color.BLACK); setStroke(dp(1), GREEN); cornerRadius = dp(3).toFloat() }
+        text = label; isAllCaps = true; typeface = Skin.typeface(); textSize = 13f; setTextColor(GREEN)
+        background = GradientDrawable().apply { setColor(Skin.background); setStroke(dp(1), GREEN); cornerRadius = dp(3).toFloat() }
         minHeight = dp(44); minimumHeight = dp(44); setPadding(dp(6), 0, dp(6), 0)
         stateListAnimator = null
         setOnClickListener { onClick() }
@@ -179,7 +183,7 @@ class MainActivity : Activity() {
 
     private fun buildUi(): View {
         val root = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL; setBackgroundColor(Color.BLACK)
+            orientation = LinearLayout.VERTICAL; setBackgroundColor(Skin.background)
             setPadding(dp(8), dp(8), dp(8), dp(8)); fitsSystemWindows = true
         }
         // header
@@ -187,7 +191,7 @@ class MainActivity : Activity() {
         spriteView = ImageView(this).apply { contentDescription = getString(R.string.overlay_desc); setOnClickListener { act("pet") } }
         header.addView(spriteView, LinearLayout.LayoutParams(dp(72), dp(72)))
         val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(8), 0, 0, 0) }
-        title = mono(16f, HOT).apply { typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD) }
+        title = mono(16f, HOT).apply { typeface = Skin.typeface(true) }
         statLine = mono(11f)
         bars = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         for (k in listOf("hunger", "energy", "mood", "bond")) {
@@ -239,9 +243,9 @@ class MainActivity : Activity() {
         // input
         val inRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
         input = EditText(this).apply {
-            hint = getString(R.string.say_hint); setHintTextColor(DIM); setTextColor(GREEN); typeface = Typeface.MONOSPACE; textSize = 14f
+            hint = getString(R.string.say_hint); setHintTextColor(DIM); setTextColor(GREEN); typeface = Skin.typeface(); textSize = 14f
             imeOptions = EditorInfo.IME_ACTION_SEND; inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
-            setSingleLine(); background = GradientDrawable().apply { setColor(Color.BLACK); setStroke(dp(1), DIM) }
+            setSingleLine(); background = GradientDrawable().apply { setColor(Skin.background); setStroke(dp(1), DIM) }
             setPadding(dp(8), dp(6), dp(8), dp(6))
             setOnEditorActionListener { _, id, ev ->
                 val hwEnter = id == EditorInfo.IME_NULL && ev?.action == android.view.KeyEvent.ACTION_DOWN
@@ -279,6 +283,8 @@ class MainActivity : Activity() {
         col.addView(wire("ONLINE BRAIN") { showOnlineDialog() }, lp())
         col.addView(wire("MORNING CHECK-IN") { checkinDialog() }, lp())
         col.addView(wire("EXACT REMINDERS") { exactReminders() }, lp())
+        col.addView(wire("PACKS") { startActivity(Intent(this, PacksActivity::class.java)) }, lp())
+        col.addView(wire(if (Flavor.ID == "foss") "SUPPORT VEX" else "VEX PRO") { if (Flavor.ID == "foss") supportDialog() else proDialog() }, lp())
         col.addView(wire("CHECK BRAIN") { scope.launch { app.nano.refresh(); renderBrain(); run("brain") } }, lp())
         col.addView(wire("HELP") { run("help") }, lp())
         col.addView(wire("RENAME") { askRename() }, lp())
@@ -332,7 +338,9 @@ class MainActivity : Activity() {
             "\nFLOATING: ${if (OverlayService.running) "on" else "off"}" +
             "\nBACKUP: ${if (vault.hasPassword()) "password set" else "no password yet"}" +
             "\nREMINDERS: ${if (Alarms.canExact(this)) "exact" else "approximate (tap EXACT REMINDERS)"}" +
-            "\nCHECK-IN: ${if (app.planner.checkinOn) Assistant.fmtTime(app.planner.checkinHour, app.planner.checkinMinute) else "off"}"
+            "\nCHECK-IN: ${if (app.planner.checkinOn) Assistant.fmtTime(app.planner.checkinHour, app.planner.checkinMinute) else "off"}" +
+            "\nPACKS: ${app.packs.active().size} on of ${app.packs.installed.size}" + (app.packs.activeSkin()?.let { " · skin: ${it.name}" } ?: "") +
+            "\nBUILD: ${BuildConfig.VERSION_NAME} (${Flavor.ID}) · ${app.monetiser.status()}"
     }
 
     private val animTick = object : Runnable {
@@ -376,7 +384,9 @@ class MainActivity : Activity() {
         scope.launch {
             val r = try { app.engine.handleAll(lines) } catch (e: Exception) { EngineResult(listOf("Something glitched: ${e.javaClass.simpleName}"), emptySet()) }
             busy = false; sayBtn.isEnabled = true
-            r.source?.let { lastSource = it; srcText.text = "↳ answered by: $it"; srcText.visibility = View.VISIBLE }
+            val src = r.source
+            if (src != null) { lastSource = src; srcText.text = "↳ answered by: $src"; srcText.visibility = View.VISIBLE }
+            else srcText.visibility = View.GONE   // don't leave an older answer's label showing
             render()
             applyEffects(r.effects)
             if (r.actions.isNotEmpty()) phone.run(r.actions)
@@ -491,9 +501,9 @@ class MainActivity : Activity() {
         fun card(p: Proposal, buttons: List<Pair<String, () -> Unit>>): View {
             val c = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL; setPadding(dp(8), dp(6), dp(8), dp(6))
-                background = GradientDrawable().apply { setColor(Color.BLACK); setStroke(dp(1), DIM) }
+                background = GradientDrawable().apply { setColor(Skin.background); setStroke(dp(1), DIM) }
             }
-            c.addView(mono(13f, HOT).apply { text = p.summary(); typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD) })
+            c.addView(mono(13f, HOT).apply { text = p.summary(); typeface = Skin.typeface(true) })
             c.addView(mono(10f, DIM).apply { text = if (p.source == "you") "from you" else "Vex's own idea" })
             c.addView(mono(11f, DIM).apply { text = "BEFORE: ${p.before}" })
             c.addView(mono(11f).apply { text = "AFTER:  ${p.after}" })
@@ -595,6 +605,56 @@ class MainActivity : Activity() {
         }
         dlg.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener { runTest(true) }
         dlg.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener { runTest(false) }
+    }
+
+    // ---------- Vex Pro (play) / Support (foss) ----------
+    private fun proDialog() {
+        val m = app.monetiser
+        val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(16), dp(8), dp(16), 0) }
+        val status = mono(12f).apply { text = "Status: ${m.status()}" }
+        col.addView(mono(13f, HOT).apply { text = "Vex Pro: online brain, 1000 notes instead of 200, unlimited ideas and every premium pack." })
+        col.addView(status)
+        val list = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        col.addView(list)
+        val dlg = AlertDialog.Builder(this).setTitle("VEX PRO").setView(ScrollView(this).apply { addView(col) })
+            .setPositiveButton("CLOSE", null)
+            .setNeutralButton("RESTORE PURCHASES") { _, _ -> scope.launch { val msg = m.restore(); say(msg); renderBrain() } }
+            .create()
+        dlg.show()
+        if (!m.gating) {
+            list.addView(mono(12f, DIM).apply { text = "\nNot on sale yet, so everything is unlocked for free right now. Nothing will ever be charged without Google Play asking you first." })
+            return
+        }
+        list.addView(mono(12f, DIM).apply { text = "\nChecking Google Play…" })
+        scope.launch {
+            val premiumIds = app.packs.installed.mapNotNull { it.pack.productId }
+            val products = m.products(premiumIds)
+            m.refresh()
+            list.removeAllViews()
+            status.text = "Status: ${m.status()}"
+            if (products.isEmpty()) {
+                list.addView(mono(12f, DIM).apply { text = "\n" + (if (!m.available) "Google Play billing isn't available on this phone right now. Your saved purchases still work." else "Nothing for sale yet.") })
+                return@launch
+            }
+            products.sortedBy { !it.subscription }.forEach { p ->
+                val owned = if (p.subscription) m.entitlements.proValid() else p.id in m.entitlements.packs
+                list.addView(wire(if (owned) "${p.title}: OWNED" else "${p.title} · ${p.price}") {
+                    if (!owned) m.buy(this@MainActivity, p.id)?.let { say(it) }
+                    dlg.dismiss()
+                }.apply { textSize = 11f; isEnabled = !owned }, lp())
+            }
+        }
+    }
+
+    private fun supportDialog() {
+        val url = Flavor.SUPPORT_URL
+        AlertDialog.Builder(this).setTitle("SUPPORT VEX")
+            .setMessage("Vex is free software (GPL-3.0-or-later). Every pack is free in this build, and there are no ads or trackers.\n\n" +
+                if (url.isBlank()) "A tip link (Liberapay / Ko-fi) is coming soon." else "If you'd like to chip in, there's a tip jar at:\n$url")
+            .setPositiveButton(if (url.isBlank()) "OK" else "OPEN TIP JAR") { _, _ ->
+                if (url.isNotBlank()) runCatching { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) }
+            }
+            .setNegativeButton("CLOSE", null).show()
     }
 
     private fun applyEffects(fx: Set<Effect>) {

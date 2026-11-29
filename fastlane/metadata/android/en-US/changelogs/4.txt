@@ -1,0 +1,5 @@
+1.3.0
+• Packs: add skins, personalities, quizzes, routines, shortcuts and prompt templates from .vexpack or JSON files (share to Vex or MORE → PACKS). Data only, no code, no permissions; SHA-256 shown.
+• Three free sample packs: Neon Reef, Aussie Trivia, Focus and Habits.
+• Packs are included in backups.
+• First free-software build for F-Droid: no Google libraries, no trackers.

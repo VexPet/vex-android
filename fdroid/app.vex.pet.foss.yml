@@ -1,0 +1,40 @@
+# DRAFT fdroiddata metadata: goes to metadata/app.vex.pet.foss.yml in a fork of https://gitlab.com/fdroid/fdroiddata
+# Replace every <PLACEHOLDER> before opening the merge request.
+AntiFeatures:
+  NonFreeNet:
+    en-US: Optional online brain uses Google's Gemini API (off by default, needs your own key).
+Categories:
+  - Games
+  - Productivity
+License: GPL-3.0-or-later
+AuthorName: <HANDLE>
+WebSite: https://<HOST>/<HANDLE>/vex-android
+SourceCode: https://<HOST>/<HANDLE>/vex-android
+IssueTracker: https://<HOST>/<HANDLE>/vex-android/issues
+Changelog: https://<HOST>/<HANDLE>/vex-android/-/tree/main/fastlane/metadata/android/en-US/changelogs
+# Liberapay: <LIBERAPAY_USER>        # once the tip link exists
+
+AutoName: Vex
+
+RepoType: git
+Repo: https://<HOST>/<HANDLE>/vex-android.git
+
+Builds:
+  - versionName: 1.3.0-foss
+    versionCode: 4
+    commit: v1.3.0
+    subdir: app
+    sudo:
+      - apt-get update
+      - apt-get install -y openjdk-21-jdk-headless
+      - update-alternatives --auto java
+    gradle:
+      - foss
+    prebuild: sed -i -e '/playImplementation/d' build.gradle.kts
+
+AllowedAPKSigningKeys: <OPTIONAL: lowercase SHA-256 of the upstream signing cert, only if you publish reproducible signed APKs>
+
+AutoUpdateMode: Version
+UpdateCheckMode: Tags ^v[0-9.]+$
+CurrentVersion: 1.3.0-foss
+CurrentVersionCode: 4

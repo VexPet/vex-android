@@ -177,6 +177,10 @@ class IdeaManager(
     private var autoCount = 0
     private var chatsSince = 0
     private var seq = 0
+    /** Ideas you ask for per day (null = unlimited). Only set when monetisation is live and you're on the free tier. */
+    @Volatile var dailyCap: () -> Int? = { null }
+    private var userDay = -1L
+    private var userCount = 0
 
     init { load(); applyRuntime() }
 
@@ -201,7 +205,7 @@ class IdeaManager(
         readObj(iFile)?.let { o ->
             o.optJSONArray("pending")?.let { a -> for (i in 0 until a.length()) a.optJSONObject(i)?.let(Proposal::fromJson)?.let { p -> if (p.status == Status.PENDING) pending += p } }
             o.optJSONArray("history")?.let { a -> for (i in 0 until a.length()) a.optJSONObject(i)?.let(Proposal::fromJson)?.let { p -> if (p.status != Status.PENDING) history += p } }
-            o.optJSONObject("auto")?.let { autoDay = it.optLong("day", -1); autoCount = it.optInt("count"); chatsSince = it.optInt("chats") }
+            o.optJSONObject("auto")?.let { autoDay = it.optLong("day", -1); autoCount = it.optInt("count"); chatsSince = it.optInt("chats"); userDay = it.optLong("uday", -1); userCount = it.optInt("ucount") }
         }
         pending.take(MAX_PENDING).let { val keep = it.toList(); pending.clear(); pending += keep }
     }
@@ -215,7 +219,7 @@ class IdeaManager(
     private fun ideasJson() = JSONObject()
         .put("pending", JSONArray().apply { pending.forEach { put(it.toJson()) } })
         .put("history", JSONArray().apply { history.takeLast(MAX_HISTORY).forEach { put(it.toJson()) } })
-        .put("auto", JSONObject().put("day", autoDay).put("count", autoCount).put("chats", chatsSince))
+        .put("auto", JSONObject().put("day", autoDay).put("count", autoCount).put("chats", chatsSince).put("uday", userDay).put("ucount", userCount))
 
     fun exportExtras(): Map<String, JSONObject> = mapOf("behavior" to behavior.toJson(), "ideas" to ideasJson())
 
@@ -298,14 +302,39 @@ class IdeaManager(
         return ProposeResult.Added(withText)
     }
 
+    /** Free-tier daily limit (only when monetisation is live). Returns a refusal or null if there's room. */
+    private fun capRefusal(now: Long): ProposeResult.Refused? {
+        val cap = dailyCap() ?: return null
+        val d = dayIndex(now)
+        if (d != userDay) { userDay = d; userCount = 0 }
+        return if (userCount >= cap) ProposeResult.Refused("That's today's $cap free ideas. Vex Pro lifts the limit, or try again tomorrow.") else null
+    }
+    private fun countUser(r: ProposeResult): ProposeResult { if (r is ProposeResult.Added && dailyCap() != null) { userCount++; save() }; return r }
+
+    /** A persona preset from a pack: goes through the same validation, lands in HISTORY and can be undone. */
+    @Synchronized fun applyPreset(persona: String, greeting: String, source: String): Result<String> {
+        val ids = mutableListOf<String>()
+        for ((kind, v) in listOf(Kind.PERSONA to persona, Kind.GREETING to greeting)) {
+            if (v.isBlank() || (kind == Kind.PERSONA && v == behavior.persona) || (kind == Kind.GREETING && v == behavior.greeting)) continue
+            pending.removeAll { it.kind == kind && it.value == v }
+            when (val r = propose(Proposal(newId(), kind, value = v, source = source, createdAt = clock()))) {
+                is ProposeResult.Added -> ids += r.proposal.id
+                is ProposeResult.Refused -> return Result.failure(IllegalStateException(r.reason))
+            }
+        }
+        for (id in ids) approve(id).onFailure { return Result.failure(it) }
+        return Result.success(if (ids.isEmpty()) "already" else "applied")
+    }
+
     suspend fun fromUserText(text: String, helper: IdeaHelper?): ProposeResult {
         val now = clock()
+        capRefusal(now)?.let { return it }
         val draft = IdeaParser.parse(text, behavior, newId(), now)
             ?: IdeaJson.parse(helper?.translate(text, behavior), "you", now, newId())
             ?: return ProposeResult.Refused(
                 if (helper == null) "I couldn't turn that into an edit I'm allowed to make.\n${IdeaParser.EXAMPLES}"
                 else "I couldn't turn that into an edit I'm allowed to make. Try one of the formats:\n${IdeaParser.EXAMPLES}")
-        return propose(draft)
+        return countUser(propose(draft))
     }
 
     // ---- previews ----
@@ -430,7 +459,9 @@ class IdeaManager(
     /** User pressed "ask Vex for an idea": ignores the chat/day pacing but still respects the pending limit. */
     suspend fun suggestNow(helper: IdeaHelper?): ProposeResult {
         if (pending.size >= MAX_PENDING) return ProposeResult.Refused("I already have $MAX_PENDING ideas waiting. Approve or reject some first.")
+        capRefusal(clock())?.let { return it }
         val p = suggest(helper, clock(), counted = false)
+        if (p != null) countUser(ProposeResult.Added(p))
         return if (p != null) ProposeResult.Added(p) else ProposeResult.Refused("I'm all out of ideas for now. Chat with me a bit more, or tell me one with “idea: …”.")
     }
 

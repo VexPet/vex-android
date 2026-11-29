@@ -1,0 +1,32 @@
+{
+  "format": "vex-pack",
+  "formatVersion": 1,
+  "id": "vex.sample.focus-habits",
+  "name": "Focus and Habits",
+  "version": "1.0.0",
+  "author": "@vex-samples",
+  "licence": "CC0-1.0",
+  "description": "Routines for mornings and winding down, focus shortcuts and planning prompts for the online brain.",
+  "premium": false,
+  "permissions": [],
+  "contents": {
+    "routines": [
+      { "title": "Morning focus", "todos": ["Drink a glass of water", "Pick today's one big thing", "Clear the desk for two minutes"], "reminders": [{ "at": "09:00", "text": "Start your one big thing" }] },
+      { "title": "Wind down", "todos": ["Phone on charge away from the bed", "Write tomorrow's first task"], "reminders": [{ "at": "21:30", "text": "Screens down soon. Wind-down time" }] },
+      { "title": "Weekly reset", "todos": ["Empty the inbox to zero or close", "Plan three wins for the week", "Tidy one drawer"] }
+    ],
+    "shortcuts": [
+      { "phrase": "focus time", "commands": ["timer 25 minutes", "note started a focus block"] },
+      { "phrase": "break time", "commands": ["timer 5 minutes"] }
+    ],
+    "prompts": [
+      { "name": "plan", "template": "Help me plan the rest of my day in at most 5 short steps. Here is what I have on: {input}" },
+      { "name": "break down", "template": "Break this task into 3 to 6 tiny, concrete first steps I can start right now: {input}" },
+      { "name": "pep talk", "template": "Give me a short, kind but cheeky pep talk about: {input}" }
+    ],
+    "rules": [
+      { "trigger": "procrastinating", "reply": "Classic. Pick the smallest piece, say focus time, and go. I'll judge silently." }
+    ],
+    "catchphrases": ["Tiny steps, big tentacles."]
+  }
+}

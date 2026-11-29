@@ -15,6 +15,8 @@ class Store(private val dir: File, private val clock: () -> Long = System::curre
     var tuning: Tuning = Tuning()
         set(v) { field = v; state.tuning = v }
     val notes = mutableListOf<Note>()
+    /** Set from the tier (Pro gets more). Lowering it never deletes notes you already have. */
+    @Volatile var maxNotes: Int = MAX_NOTES
     val chat = mutableListOf<ChatTurn>()
 
     init { load() }
@@ -33,8 +35,9 @@ class Store(private val dir: File, private val clock: () -> Long = System::curre
     }
 
     fun addNote(text: String) {
+        val limit = maxOf(maxNotes, notes.size)
         notes += Note(text.trim().take(500), clock())
-        while (notes.size > MAX_NOTES) notes.removeAt(0)
+        while (notes.size > limit) notes.removeAt(0)
     }
 
     fun addChat(who: String, text: String) {
@@ -63,7 +66,7 @@ class Store(private val dir: File, private val clock: () -> Long = System::curre
         if (a != null) for (i in 0 until a.length()) a.optJSONObject(i)?.let {
             val t = it.optString("text"); if (t.isNotBlank()) add(Note(t, it.optLong("at")))
         }
-    }.takeLast(MAX_NOTES)
+    }.takeLast(Tier.PRO_NOTES)
 
     private fun chatFrom(a: JSONArray?) = buildList {
         if (a != null) for (i in 0 until a.length()) a.optJSONObject(i)?.let {
