@@ -612,7 +612,7 @@ class MainActivity : Activity() {
         val m = app.monetiser
         val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(16), dp(8), dp(16), 0) }
         val status = mono(12f).apply { text = "Status: ${m.status()}" }
-        col.addView(mono(13f, HOT).apply { text = "Vex Pro: online brain, 1000 notes instead of 200, unlimited ideas and every premium pack." })
+        col.addView(mono(13f, HOT).apply { text = "Vex Pro: 1000 notes instead of 200, unlimited ideas and every premium pack. The online brain stays free when you use your own Gemini key." })
         col.addView(status)
         val list = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         col.addView(list)

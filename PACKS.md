@@ -24,7 +24,7 @@ Vex then shows the pack's contents and its SHA-256 before you confirm. Packs are
   "licence": "CC-BY-4.0",               // an SPDX id (see below) or LicenseRef-something
   "description": "What it adds",        // up to 300 chars
   "permissions": [],                    // must be missing or empty
-  "minAppVersion": 4,                   // optional: Vex versionCode needed (1.3.0 = 4)
+  "minAppVersion": 4,                   // optional: Vex versionCode needed (1.3.0 = 4, 1.3.1 = 5)
   "premium": false, "productId": null,  // see "Paid packs"
   "contents": { ... }
 }

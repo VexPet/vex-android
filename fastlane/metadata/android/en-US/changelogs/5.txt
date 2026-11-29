@@ -1,0 +1,3 @@
+1.3.1
+• The optional online brain (your own Gemini key) is free in every build. Vex Pro no longer gates it.
+• Vex Pro, when it goes on sale, still unlocks extra notes, unlimited ideas and premium packs.

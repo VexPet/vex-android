@@ -4,24 +4,24 @@ Nothing here has been done yet. No repository was created or pushed.
 
 ## 0. Decisions first
 - **Licence:** GPL-3.0-or-later for code and art. The play flavor needs the section 7 exception in LICENSE-EXCEPTION.md. Confirm both.
-- **Public source host:** GitHub or GitLab (Codeberg also works), under a brand handle, not your name, to keep the faceless brand. F-Droid builds only from a **public** repo.
+- **Public source host:** GitHub, under a **new faceless brand handle** (not a personal handle; handle still to be chosen — placeholder `<BRAND_HANDLE>` below). F-Droid builds only from a **public** repo. Do not create, push or tag anything until the account and repo exist.
 - **App ID:** `app.vex.pet.foss`.
   - F-Droid signs with its own key, and Android refuses to update an app signed by a different key.
   - A separate ID lets the F-Droid build sit next to the Play/sideloaded `app.vex.pet` instead of conflicting with it. Data does not move between them; use a backup to move it.
 
 ## 1. Make the public repo (you)
-1. Create an empty public repo, e.g. `https://<HOST>/<HANDLE>/vex-android`.
+1. Create an empty public repo, e.g. `https://github.com/<BRAND_HANDLE>/vex-android`.
 2. Check that nothing secret is in history. The keystore and `keystore.properties` live outside the project in `/workspace/vex-android-keys`, and `local.properties` is gitignored. Running `git log -p | grep -iE "storePassword|keyPassword|AIza"` (checked 29 Nov 2026) shows only the Gradle property lookups and the fake test key `AIzaTESTKEY…` in GeminiTest.
 3. Push and tag:
    ```
-   git remote add origin https://<HOST>/<HANDLE>/vex-android.git
+   git remote add origin https://github.com/<BRAND_HANDLE>/vex-android.git
    git push -u origin main
-   git tag -a v1.3.0 -m "Vex 1.3.0" && git push origin v1.3.0
+   git tag -a v1.3.1 -m "Vex 1.3.1" && git push origin v1.3.1
    ```
 
 ## 2. Check it builds the way F-Droid will
 ```
-git clone https://<HOST>/<HANDLE>/vex-android /tmp/vx && cd /tmp/vx/app
+git clone https://github.com/<BRAND_HANDLE>/vex-android /tmp/vx && cd /tmp/vx/app
 sed -i -e '/playImplementation/d' build.gradle.kts      # same as the recipe's prebuild
 cd .. && ./gradlew :app:assembleFossRelease               # unsigned APK
 ```
@@ -31,7 +31,7 @@ Why the `sed`: F-Droid's scanner reads the whole Gradle file, and the ML Kit / P
 
 ## 3. Open the merge request
 1. Make a GitLab account (a brand handle is fine) and fork https://gitlab.com/fdroid/fdroiddata.
-2. Copy `fdroid/app.vex.pet.foss.yml` to `metadata/app.vex.pet.foss.yml` and fill in `<HOST>`, `<HANDLE>` and optionally Liberapay.
+2. Copy `fdroid/app.vex.pet.foss.yml` to `metadata/app.vex.pet.foss.yml` and fill in `<BRAND_HANDLE>` and optionally Liberapay.
 3. Optionally test locally: `fdroid readmeta`, `fdroid lint app.vex.pet.foss` and `fdroid build -v -l app.vex.pet.foss` (needs fdroidserver).
 4. Commit with the message "New app: Vex", push and open a merge request. Follow the MR template, and say clearly that:
    - the `foss` flavor has no Google libraries

@@ -54,7 +54,9 @@ class MonetiseTest {
     @Test fun liveFreeTierLocksProFeatures() = runBlocking {
         val m = mon(BillingMode.LIVE)
         m.refresh()
-        assertFalse(m.allows(Feature.ONLINE_BRAIN)); assertEquals(Tier.FREE_NOTES, m.notesLimit()); assertEquals(Tier.FREE_IDEAS_PER_DAY, m.ideasPerDay())
+        assertTrue(m.allows(Feature.ONLINE_BRAIN))  // always free with your own key
+        assertFalse(m.allows(Feature.EXTRA_MEMORY)); assertFalse(m.allows(Feature.UNLIMITED_IDEAS)); assertFalse(m.allows(Feature.PREMIUM_PACKS))
+        assertEquals(Tier.FREE_NOTES, m.notesLimit()); assertEquals(Tier.FREE_IDEAS_PER_DAY, m.ideasPerDay())
         assertFalse(m.packUnlocked(true, "pack_neon_reef")); assertTrue(m.packUnlocked(false, null))
     }
 
@@ -63,9 +65,10 @@ class MonetiseTest {
         var changes = 0; m.onChange = { changes++ }
         m.refresh()
         assertNull(m.buy(null, "pack_neon_reef"))
-        assertTrue(m.packUnlocked(true, "pack_neon_reef")); assertFalse(m.packUnlocked(true, "pack_other")); assertFalse(m.allows(Feature.ONLINE_BRAIN))
+        assertTrue(m.packUnlocked(true, "pack_neon_reef")); assertFalse(m.packUnlocked(true, "pack_other"))
+        assertTrue(m.allows(Feature.ONLINE_BRAIN)); assertFalse(m.allows(Feature.EXTRA_MEMORY))
         assertNull(m.buy(null, Products.PRO_MONTHLY))
-        assertTrue(m.allows(Feature.ONLINE_BRAIN)); assertTrue(m.packUnlocked(true, "pack_other"))
+        assertTrue(m.allows(Feature.EXTRA_MEMORY)); assertTrue(m.packUnlocked(true, "pack_other"))
         assertTrue(changes >= 2)
         assertNotNull(m.buy(null, "not a product"))
     }
@@ -87,11 +90,11 @@ class MonetiseTest {
         mon(BillingMode.LIVE, fake, dir).refresh()
         val offline = mon(BillingMode.LIVE, FakeBillingClient(up = false), dir) // new process, Play unreachable
         assertTrue(offline.refresh().contains("saved purchases"))
-        assertTrue(offline.allows(Feature.ONLINE_BRAIN))
+        assertTrue(offline.allows(Feature.EXTRA_MEMORY))
         assertNotNull(offline.buy(null, Products.PRO_MONTHLY)) // graceful message, no crash
         val broken = FakeBillingClient().apply { ownedFails = true }
         val m2 = mon(BillingMode.LIVE, broken, dir)
-        assertTrue(m2.refresh().contains("saved purchases")); assertTrue(m2.allows(Feature.ONLINE_BRAIN))
+        assertTrue(m2.refresh().contains("saved purchases")); assertTrue(m2.allows(Feature.EXTRA_MEMORY))
     }
 
     @Test fun proPausesIfPlayCantConfirmForTooLong() = runBlocking {
@@ -100,7 +103,8 @@ class MonetiseTest {
         mon(BillingMode.LIVE, fake, dir).refresh()
         now += Tier.PRO_GRACE_MS + 1
         val later = mon(BillingMode.LIVE, FakeBillingClient(up = false), dir)
-        assertFalse(later.allows(Feature.ONLINE_BRAIN))
+        assertFalse(later.allows(Feature.EXTRA_MEMORY)); assertFalse(later.allows(Feature.UNLIMITED_IDEAS)); assertFalse(later.allows(Feature.PREMIUM_PACKS))
+        assertTrue(later.allows(Feature.ONLINE_BRAIN))
     }
 
     @Test fun pendingPurchasesDontUnlock() {
@@ -113,19 +117,18 @@ class MonetiseTest {
         val f = java.io.File(tmp.newFolder(), "demo.json")
         val m = Monetiser(BillingMode.DEMO, DemoBilling(f), Entitlements(null) { now }) { now }
         assertTrue(m.products(emptyList()).all { it.price.contains("demo") })
-        assertNull(m.buy(null, Products.PRO_MONTHLY)); assertTrue(m.allows(Feature.ONLINE_BRAIN))
+        assertNull(m.buy(null, Products.PRO_MONTHLY)); assertTrue(m.allows(Feature.EXTRA_MEMORY))
         assertTrue(m.status().contains("DEMO"))
         assertEquals(1, DemoBilling(f).owned().size)
     }
 
-    @Test fun onlineBrainGateClosesOnlyWhenLocked() = runBlocking {
+    @Test fun onlineBrainIsFreeWithYourOwnKey() = runBlocking {
         val b = OnlineBrain(FakeConfig(), GeminiClient(FakeTransport(okJson("hello from gemini"))), FixedBrain("offline"))
-        var allowed = false
-        b.gate = { allowed }
-        assertFalse(b.active); assertEquals("offline", b.reply("hi", BrainContext("Vex", "", emptyList(), emptyList())))
-        assertTrue(b.status().contains("Vex Pro"))
-        allowed = true
+        val live = mon(BillingMode.LIVE)
+        assertTrue(live.allows(Feature.ONLINE_BRAIN)); assertFalse(live.allows(Feature.EXTRA_MEMORY))
         assertTrue(b.active)
+        assertFalse(b.status().contains("Vex Pro"))
+        assertEquals("hello from gemini", b.reply("hi", BrainContext("Vex", "", emptyList(), emptyList())))
     }
 
     @Test fun notesCapNeverDeletesWhatYouHave() {

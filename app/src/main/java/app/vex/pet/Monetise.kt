@@ -151,7 +151,9 @@ class Monetiser(
     val gating get() = mode.gating
     val storeLabel get() = gateway.label
 
-    fun allows(f: Feature): Boolean = !gating || entitlements.proValid(clock())
+    /** The online brain is always free once the user supplies their own Gemini key. Pro gates memory, ideas and packs only. */
+    fun allows(f: Feature): Boolean =
+        f == Feature.ONLINE_BRAIN || !gating || entitlements.proValid(clock())
     fun notesLimit() = if (allows(Feature.EXTRA_MEMORY)) Tier.PRO_NOTES else Tier.FREE_NOTES
     fun ideasPerDay(): Int? = if (allows(Feature.UNLIMITED_IDEAS)) null else Tier.FREE_IDEAS_PER_DAY
 

@@ -46,5 +46,12 @@ SDK: /workspace/android-sdk (local.properties). JDK 21. AGP 9.5.3, Kotlin plugin
 - Tests: `PackTest.kt`, `MonetiseTest.kt`, and `src/testPlay|testFoss/FlavorSeparationTest.kt`.
 - Reproducible builds: no VCS info or dependency metadata in the APK, deterministic packs. F-Droid: see SUBMIT-TO-FDROID.md and `fdroid/app.vex.pet.foss.yml`.
 
+## v1.3.1
+- The online (Gemini) brain is free in both flavors when you supply your own API key. Vex Pro no longer gates it; Pro still unlocks extra notes, unlimited ideas and premium packs.
+- Planned public source: GitHub under a new faceless brand handle (`<BRAND_HANDLE>`). Nothing has been created or pushed.
+
+## Source
+Public repo (planned): `https://github.com/<BRAND_HANDLE>/vex-android`
+
 ## Licence
 GPL-3.0-or-later (LICENSE). The `play` flavor links Google's proprietary Play Billing and ML Kit libraries under the section 7 additional permission in LICENSE-EXCEPTION.md (draft). Sprites and art are GPL-3.0-or-later too. The sample packs carry their own licences.

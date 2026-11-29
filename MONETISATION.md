@@ -10,8 +10,9 @@ The F-Droid (`foss`) build contains no billing code at all. It has every pack fr
 | `vex_pro_yearly` | Auto-renewing subscription, 1 year (optional) | A$29.99 | Vex Pro |
 | `pack_<name>` e.g. `pack_neon_reef` | One-time in-app product (non-consumable) | A$1.49–2.99 per premium pack | That pack |
 
-**Vex Pro** gives the online (Gemini) brain, extra memory (1000 notes instead of 200), unlimited self-edit ideas (instead of 5 a day) and all premium packs.
-Free users keep everything else: the pet, the rule-based brain, Gemini Nano on the phone, the utilities, backups and all free packs.
+**Vex Pro** gives extra memory (1000 notes instead of 200), unlimited self-edit ideas (instead of 5 a day) and all premium packs.
+The optional online (Gemini) brain is **free in both builds** once you add your own API key; Pro does not gate it.
+Free users keep everything else: the pet, the rule-based brain, Gemini Nano on the phone (Play build), the utilities, backups and all free packs.
 
 A pack becomes paid when its manifest has `"premium": true, "productId": "pack_…"`. None of the three sample packs are premium.
 
@@ -31,7 +32,7 @@ A pack becomes paid when its manifest has `"premium": true, "productId": "pack_�
 ## Things to know (design caveats)
 - **No server-side receipt check.** Verification happens on the phone, which is fine for a small app but can be bypassed on rooted phones. Add a server with the Play Developer API later if it matters.
 - **Pack files can be copied.** "Premium" is a way to support the developer, not DRM.
-- **The online brain uses your own Gemini key.** Charging Pro for something that runs on the user's own key may feel odd to users. You could keep it free and gate only memory, ideas and packs: change `Monetiser.allows(Feature.ONLINE_BRAIN)` to `true`. *Left for the maintainer to decide.*
+- **The online brain is free.** It uses the user's own Gemini key and is never locked behind Pro (confirmed 29 Nov 2026). `Monetiser.allows(Feature.ONLINE_BRAIN)` is always true.
 - **Google's cut:** 15% on the first US$1M a year (subscriptions are always 15%). Prices in AUD include GST, and Google remits the GST for Australian buyers.
 
 ## What the maintainer must do (in order)

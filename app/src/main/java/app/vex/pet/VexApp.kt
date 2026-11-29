@@ -34,7 +34,6 @@ class VexApp : Application() {
         monetiser = Monetiser(mode, Flavor.billing(this, mode), Entitlements(java.io.File(filesDir, "entitlements.json")))
         packs = PackManager(filesDir, appVersion = BuildConfig.VERSION_CODE)
         packs.unlocked = { p -> Flavor.ALL_PACKS_FREE || monetiser.packUnlocked(p.premium, p.productId) }
-        online.gate = { monetiser.allows(Feature.ONLINE_BRAIN) }
         ideas.dailyCap = { monetiser.ideasPerDay() }
         val assistant = Assistant(planner, rates, reminderHint = { reminderHint() })
         engine = Engine(store, online, ideas = ideas, helper = OnlineIdeaHelper(online), brainStatus = { brainStatus() },
