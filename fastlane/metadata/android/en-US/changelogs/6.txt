@@ -1,0 +1,5 @@
+1.4.0
+• Smarter chat: longer conversation context, a clearer persona, and better offline replies. Reminders, timers, maths and conversions are handled on the phone first — no network wait.
+• Long-term memory: say "remember that …" and Vex keeps it on the phone. Relevant memories are added to chat context. MORE → MEMORY to view, edit or delete. Memories go into encrypted backups and are never logged.
+• Battery: the floating squid pauses animation while the care screen is open or the phone is asleep, and slows down in system battery saver. Stale reminder alarms are cancelled.
+• VEX CORE in MORE shows real numbers: memories stored, last brain, response time, battery-saver status.

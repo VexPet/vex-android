@@ -13,12 +13,13 @@ import java.util.Locale
  * Writes encrypted backups to Download/Vex/ on the phone (no storage permission needed),
  * keeps the newest [KEEP], and restores from a file the user picks.
  */
-class BackupManager(private val context: Context, private val store: Store, private val vault: KeyVault, private val ideas: IdeaManager? = null, private val planner: Planner? = null, private val packs: PackManager? = null) {
+class BackupManager(private val context: Context, private val store: Store, private val vault: KeyVault, private val ideas: IdeaManager? = null, private val planner: Planner? = null, private val packs: PackManager? = null, private val memories: MemoryStore? = null) {
     companion object { const val KEEP = 7; const val DIR = "Download/Vex/" }
 
     fun backupNow(): Result<String> = runCatching {
         val pw = vault.getPassword() ?: error("No backup password yet. Say \"set backup password\" first.")
-        val blob = try { BackupCrypto.encrypt(store.exportBundle((ideas?.exportExtras() ?: emptyMap()) + (planner?.let { mapOf("planner" to it.toJson()) } ?: emptyMap()) + (packs?.let { mapOf("packs" to it.toBackup()) } ?: emptyMap())).toString().toByteArray(), pw) } finally { pw.fill(' ') }
+        val extras = (ideas?.exportExtras() ?: emptyMap()) + (planner?.let { mapOf("planner" to it.toJson()) } ?: emptyMap()) + (packs?.let { mapOf("packs" to it.toBackup()) } ?: emptyMap()) + (memories?.let { mapOf("memories" to it.toBackup()) } ?: emptyMap())
+        val blob = try { BackupCrypto.encrypt(store.exportBundle(extras).toString().toByteArray(), pw) } finally { pw.fill(' ') }
         val name = "vex-backup-" + SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(Date()) + ".vexbak"
         val values = ContentValues().apply {
             put(MediaStore.Downloads.DISPLAY_NAME, name)
@@ -68,7 +69,8 @@ class BackupManager(private val context: Context, private val store: Store, priv
         ideas?.importExtras(bundle)
         planner?.importJson(bundle.optJSONObject("planner"))
         val np = packs?.importBackup(bundle.optJSONObject("packs")) ?: 0
+        val nm = memories?.importBackup(bundle.optJSONObject("memories")) ?: 0
         runCatching { Alarms.sync(context) }
-        "Restored. ${store.notes.size} notes, ${store.chat.size} chat lines" + (if (np > 0) ", $np pack${if (np == 1) "" else "s"}" else "") + ". Hello again."
+        "Restored. ${store.notes.size} notes, ${store.chat.size} chat lines" + (if (np > 0) ", $np pack${if (np == 1) "" else "s"}" else "") + (if (nm > 0) ", $nm memor${if (nm == 1) "y" else "ies"}" else "") + ". Hello again."
     }
 }

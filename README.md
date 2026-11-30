@@ -46,6 +46,12 @@ SDK: /workspace/android-sdk (local.properties). JDK 21. AGP 9.5.3, Kotlin plugin
 - Tests: `PackTest.kt`, `MonetiseTest.kt`, and `src/testPlay|testFoss/FlavorSeparationTest.kt`.
 - Reproducible builds: no VCS info or dependency metadata in the APK, deterministic packs. F-Droid: see SUBMIT-TO-FDROID.md and `fdroid/app.vex.pet.foss.yml`.
 
+## v1.4.0
+- Smarter brain: richer system prompt, last 16 chat turns, relevant long-term memories in context. Utility requests (reminders, timers, maths, conversions) are rewritten on-device first; the online brain is only asked when that fails.
+- `MemoryStore`: facts ("remember that …") and extractive chat summaries, TF-IDF retrieval, MEMORY screen, included in backups, never logged.
+- Battery: overlay ticker pauses while hidden or the screen is off (15 s wake), 6 fps in system battery saver; stale reminder alarms are cancelled. Online replies are cached briefly.
+- VEX CORE card in MORE shows real counts and last response time.
+
 ## v1.3.1
 - The online (Gemini) brain is free in both flavors when you supply your own API key. Vex Pro no longer gates it; Pro still unlocks extra notes, unlimited ideas and premium packs.
 - Planned public source: [github.com/VexPet/vex-android](https://github.com/VexPet/vex-android). The account and repo have not been created yet.

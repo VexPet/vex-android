@@ -37,7 +37,9 @@ object Commands {
             low in setOf("zero g", "zero-g", "zero gravity", "float", "zerog") -> Command("zerog", raw = raw)
             low in setOf("land", "stop floating") -> Command("land", raw = raw)
             low in setOf("mood", "stats", "status", "how are you", "how are you?") -> Command("stats", raw = raw)
-            low in setOf("notes", "show notes", "list notes", "my notes", "what do you remember") -> Command("notes", raw = raw)
+            low in setOf("notes", "show notes", "list notes", "my notes") -> Command("notes", raw = raw)
+            low in setOf("memories", "show memories", "list memories", "my memories", "what do you remember") -> Command("memories", raw = raw)
+            low in setOf("memory", "open memory", "memory screen") -> Command("memory_screen", raw = raw)
             low in setOf("forget last", "delete last note", "forget last note") -> Command("forget_last", raw = raw)
             low in setOf("backup", "backup now", "back up", "back up now") -> Command("backup", raw = raw)
             low in setOf("set backup password", "backup password") -> Command("backup_password", raw = raw)
@@ -62,6 +64,26 @@ object Commands {
                 after("start routine", "run routine", "routine")?.let { if (it.isNotBlank()) return Command("routine", it, raw) }
                 after("prompt")?.let { if (it.isNotBlank()) return Command("prompt", it, raw) }
                 after("use persona", "persona preset")?.let { if (it.isNotBlank()) return Command("use_persona", it, raw) }
+                after("remember that", "remember this", "don't forget that", "dont forget that", "don't forget this", "dont forget this")?.let {
+                    if (it.isNotBlank()) return Command("remember_fact", it, raw)
+                }
+                after("remember I", "remember i", "remember my", "remember I'm", "remember i'm", "remember I've", "remember i've")?.let {
+                    if (it.isNotBlank()) {
+                        // Keep the first-person / possessive so the stored fact still reads naturally.
+                        val kept = when {
+                            low.startsWith("remember i ") -> "I $it"
+                            low.startsWith("remember my ") -> "my $it"
+                            low.startsWith("remember i'm ") || low.startsWith("remember i’m ") -> "I'm $it"
+                            low.startsWith("remember i've ") || low.startsWith("remember i’ve ") -> "I've $it"
+                            else -> it
+                        }
+                        return Command("remember_fact", kept, raw)
+                    }
+                }
+                after("what do you remember about", "what did I tell you about", "what did i tell you about", "recall")?.let {
+                    if (it.isNotBlank()) return Command("recall", it, raw)
+                }
+                after("forget that", "forget this memory", "delete memory")?.let { if (it.isNotBlank()) return Command("forget_memory", it, raw) }
                 UtilParser.classify(t)?.let { return it }
                 after("note", "remember", "take a note", "write down")?.let { if (it.isNotBlank()) return Command("note", it, raw) }
                 after("forget")?.let { if (it.isNotBlank()) return Command("forget", it, raw) }
@@ -75,6 +97,7 @@ object Commands {
 • feed · pet · play · sleep · wake
 • zero g — weightless drift · land — stop floating
 • note <text> / remember <text> · notes · forget last · forget <word>
+• remember that <fact> · memories · what do you remember about <thing> · forget that <word>
 • stats / mood · time · brain
 • idea: <change>  or  suggest <change> — propose an edit to ME (you approve it on IDEAS)
 • ideas — what's waiting · suggest — ask me for an idea

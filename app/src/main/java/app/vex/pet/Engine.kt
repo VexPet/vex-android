@@ -4,7 +4,7 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
-enum class Effect { ZERO_G, LAND, OVERLAY_ON, OVERLAY_OFF, BACKUP, BACKUP_PASSWORD, RESTORE, ANIM_EAT, ANIM_PET, ANIM_PLAY, ANIM_SLEEP, ANIM_TALK, REFRESH, IDEAS, PLAN }
+enum class Effect { ZERO_G, LAND, OVERLAY_ON, OVERLAY_OFF, BACKUP, BACKUP_PASSWORD, RESTORE, ANIM_EAT, ANIM_PET, ANIM_PLAY, ANIM_SLEEP, ANIM_TALK, REFRESH, IDEAS, PLAN, MEMORY }
 
 data class EngineResult(val replies: List<String>, val effects: Set<Effect>, val source: String? = null, val actions: List<PhoneAction> = emptyList())
 
@@ -20,6 +20,10 @@ class Engine(
     var intents: IntentHelper? = null,
     val packs: PackManager? = null,
     val planner: Planner? = null,
+    val memories: MemoryStore? = null,
+    val core: CoreStats? = null,
+    /** On-device rewrite of messy utility requests, tried before the online brain. */
+    var localIntents: ((String) -> String?)? = { LocalIntents.rewrite(it) },
     /** Runs a pack prompt template on the online brain: (system, filled prompt) -> reply, or null when online is off. */
     var promptRunner: (suspend (String, String) -> String?)? = null,
 ) {
@@ -29,10 +33,15 @@ class Engine(
     /** Your approved IDEAS behaviour plus whatever the enabled packs add (yours always wins). */
     fun behavior(): Behavior = (ideas?.behavior ?: Behavior()).let { packs?.merge(it) ?: it }
 
-    fun context() = BrainContext(
-        store.state.name, store.state.summary(), store.notes.toList(), store.chat.toList(),
-        behavior(),
-    )
+    fun context(query: String = ""): BrainContext {
+        val q = query.ifBlank { store.chat.lastOrNull()?.text.orEmpty() }
+        val mems = memories?.let { it.relevant(q).ifEmpty { it.all().filter { m -> m.kind == "fact" }.takeLast(4) } } ?: emptyList()
+        val when_ = try { nowLabel(clock()) } catch (_: Exception) { "" }
+        return BrainContext(
+            store.state.name, store.state.summary(), store.notes.toList(), store.chat.toList(),
+            behavior(), mems, when_,
+        )
+    }
 
     /** After a chat: maybe Vex has an idea of his own (rate limited inside IdeaManager). */
     suspend fun maybeSuggest(): Proposal? = ideas?.maybeSuggest(helper)
@@ -58,6 +67,7 @@ class Engine(
     }
 
     suspend fun handle(input: String, echo: Boolean = true): EngineResult {
+        val started = clock()
         val cmd = Commands.parse(input)
         if (cmd.name == "empty") return EngineResult(emptyList(), emptySet())
         val now = clock()
@@ -77,7 +87,7 @@ class Engine(
                 ans != null -> step(q, ans)
                 else -> null
             }
-            if (text != null) { store.addChat("vex", text); store.save(); return EngineResult(listOf(text), fx, "pack quiz “${q.title}”") }
+            if (text != null) { store.addChat("vex", text); store.save(); return finish(EngineResult(listOf(text), fx, "pack quiz “${q.title}”"), started) }
         }
         if (cmd.name == "chat") {
             shortcutFor(cmd.arg)?.let { sc ->
@@ -89,15 +99,25 @@ class Engine(
                     val r = handle(c, echo = false); replies += r.replies; fx += r.effects; acts += r.actions.filter { !it.risky }
                 }
                 val mine = ideas?.behavior?.shortcuts?.contains(sc) ?: true
-                return EngineResult(replies, fx, "${if (mine) "your" else "pack"} shortcut “${sc.phrase}”", acts)
+                return finish(EngineResult(replies, fx, "${if (mine) "your" else "pack"} shortcut “${sc.phrase}”", acts), started)
             }
         }
         if (assistant != null) {
             var util: Command? = if (cmd.name in UtilParser.NAMES) cmd else null
             var understood: String? = null
+            var viaLocal = false
             var out: UtilOut? = util?.let { assistant.run(it) }
-            // fuzzy request: let the online brain rephrase it, then run it through the same validated parser
-            val canAsk = intents != null && !s.sleeping
+            // 1) On-device rewrite first — fast, no network.
+            if ((out?.fuzzy == true) || (util == null && cmd.name == "chat")) {
+                val localLine = try { localIntents?.invoke(cmd.arg.ifBlank { cmd.raw }) } catch (_: Exception) { null }
+                val cLocal = localLine?.trim()?.take(200)?.let { Commands.parse(it) }
+                if (cLocal != null && cLocal.name in UtilParser.NAMES && cLocal.name != "cancel_reminder") {
+                    val o2 = assistant.run(cLocal)
+                    if (!o2.fuzzy) { out = o2; util = cLocal; understood = cLocal.raw; viaLocal = true }
+                }
+            }
+            // 2) Only if that failed, ask the online brain to rephrase, then run the same validated parser.
+            val canAsk = !viaLocal && intents != null && !s.sleeping
             if (canAsk && ((out?.fuzzy == true) || (util == null && cmd.name == "chat" && UtilParser.looksActionable(cmd.arg)))) {
                 val canon = try { intents!!.canonical(cmd.arg.ifBlank { cmd.raw }, nowLabel(now)) } catch (_: Exception) { null }
                 val c2 = canon?.lines()?.firstOrNull()?.trim()?.take(200)?.let { Commands.parse(it) }
@@ -111,7 +131,12 @@ class Engine(
                 val text = (if (understood != null) "(I took that as: $understood)\n" else "") + out.reply
                 if (text.isNotBlank()) store.addChat("vex", text)
                 store.save()
-                return EngineResult(listOf(text), fx, if (understood != null) "Gemini online (understood) + Vex tools" else "Vex tools", out.actions)
+                val src = when {
+                    viaLocal -> "Vex tools (on-device)"
+                    understood != null -> "Gemini online (understood) + Vex tools"
+                    else -> "Vex tools"
+                }
+                return finish(EngineResult(listOf(text), fx, src, out.actions), started)
             }
         }
         val reply: String = when (cmd.name) {
@@ -144,6 +169,11 @@ class Engine(
             "routine" -> runRoutine(cmd.arg, now).also { if (it.second) { fx += Effect.PLAN; source = "pack routine" } }.first
             "prompt" -> runPrompt(cmd.arg).also { source = it.second }.first
             "use_persona" -> usePersona(cmd.arg).also { if (it.startsWith("Done")) fx += Effect.IDEAS }
+            "remember_fact" -> rememberFact(cmd.arg)
+            "memories" -> listMemories()
+            "recall" -> recall(cmd.arg)
+            "forget_memory" -> forgetMemory(cmd.arg)
+            "memory_screen" -> { fx += Effect.MEMORY; "Opening your memories." }
             "feed", "pet", "play" -> {
                 val r = s.act(cmd.name, now)
                 fx += when (cmd.name) { "feed" -> Effect.ANIM_EAT; "pet" -> Effect.ANIM_PET; else -> Effect.ANIM_PLAY }
@@ -184,15 +214,44 @@ class Engine(
                 val rule = if (s.sleeping) null else ruleFor(cmd.arg)
                 if (s.sleeping) "Mmf… asleep. Say \"wake\" first."
                 else if (rule != null) { source = if (ideas?.behavior?.rules?.contains(rule) != false) "your custom reply rule" else "pack reply rule"; rule.reply }
-                else brain.reply(cmd.arg, context()).also {
+                else brain.reply(cmd.arg, context(cmd.arg)).also {
                     source = brain.lastSource
                     s.bond = PetState.clamp(s.bond + 0.5); s.mood = PetState.clamp(s.mood + 0.5)
                 }.also { ideas?.noteChat() }
             }
         }
         store.addChat("vex", reply)
+        if (cmd.name == "chat") memories?.maybeSummarize(store.chat.toList())
         store.save()
-        return EngineResult(listOf(reply), fx, source)
+        return finish(EngineResult(listOf(reply), fx, source), started)
+    }
+
+    private fun finish(r: EngineResult, started: Long): EngineResult {
+        core?.record(r.source, clock() - started, cacheHit = (brain as? OnlineBrain)?.lastCacheHit == true)
+        return r
+    }
+
+    private fun rememberFact(text: String): String {
+        val m = memories?.addFact(text) ?: return "I couldn't keep that — try a short fact with no links, like \"remember that I take milk in tea\"."
+        return "I'll remember: ${m.text}. (See MORE → MEMORY to edit or delete it.)"
+    }
+
+    private fun listMemories(): String {
+        val all = memories?.all().orEmpty()
+        if (all.isEmpty()) return "I don't have any long-term memories yet. Say \"remember that …\" and I'll keep it."
+        return "I have ${all.size} memor${if (all.size == 1) "y" else "ies"} (MORE → MEMORY to edit):\n" +
+            all.takeLast(12).reversed().joinToString("\n") { "• ${it.text}" }
+    }
+
+    private fun recall(q: String): String {
+        val hits = memories?.relevant(q, 5).orEmpty()
+        if (hits.isEmpty()) return "I don't have a memory about \"$q\" yet. Tell me with \"remember that …\"."
+        return "Here's what I have about \"$q\":\n" + hits.joinToString("\n") { "• ${it.text}" }
+    }
+
+    private fun forgetMemory(q: String): String {
+        val gone = memories?.removeMatching(q).orEmpty()
+        return if (gone.isEmpty()) "No memory mentions \"$q\"." else "Forgot ${gone.size} memor${if (gone.size == 1) "y" else "ies"} about \"$q\"."
     }
 
     // ---------- pack skills ----------

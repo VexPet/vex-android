@@ -69,6 +69,13 @@ class OverlayService : Service() {
     private var baseY = 0
     private val app get() = VexApp.of(this)
     private val onChange = { refreshLook() }
+    private val powerReceiver = object : android.content.BroadcastReceiver() {
+        override fun onReceive(c: android.content.Context?, i: android.content.Intent?) {
+            handler.removeCallbacks(ticker)
+            handler.post(ticker)
+        }
+    }
+
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -101,7 +108,15 @@ class OverlayService : Service() {
         refreshLook()
         lastTick = SystemClock.uptimeMillis()
         handler.post(ticker)
+        val f = android.content.IntentFilter().apply {
+            addAction(android.content.Intent.ACTION_SCREEN_ON)
+            addAction(android.content.Intent.ACTION_SCREEN_OFF)
+            addAction(android.os.PowerManager.ACTION_POWER_SAVE_MODE_CHANGED)
+        }
+        if (android.os.Build.VERSION.SDK_INT >= 33) registerReceiver(powerReceiver, f, Context.RECEIVER_NOT_EXPORTED)
+        else @Suppress("DEPRECATION") registerReceiver(powerReceiver, f)
     }
+
 
     private fun startInForeground() {
         val nm = getSystemService(NotificationManager::class.java)
@@ -164,10 +179,22 @@ class OverlayService : Service() {
     private val ticker = object : Runnable {
         override fun run() {
             val now = SystemClock.uptimeMillis()
-            val interactive = getSystemService(PowerManager::class.java).isInteractive
-            if (interactive) tick(now)
+            val pm = getSystemService(PowerManager::class.java)
+            val interactive = pm.isInteractive
+            val hidden = appInFront
+            val saver = pm.isPowerSaveMode
+            if (!hidden && interactive) tick(now)
+            else {
+                app.core.noteOverlaySkip(hidden, !interactive)
+                lastTick = now
+            }
             lastTick = now
-            handler.postDelayed(this, if (interactive) 40L else 2000L)
+            val delay = when {
+                hidden || !interactive -> 15_000L   // no 25fps work while invisible or the screen is off
+                saver -> 160L                       // ~6 fps in system battery saver
+                else -> 40L
+            }
+            handler.postDelayed(this, delay)
         }
     }
 
@@ -255,6 +282,8 @@ class OverlayService : Service() {
     }
 
     override fun onDestroy() {
+        runCatching { unregisterReceiver(powerReceiver) }
+
         running = false
         handler.removeCallbacksAndMessages(null)
         app.removeListener(onChange)

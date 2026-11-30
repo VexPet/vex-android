@@ -284,6 +284,7 @@ class MainActivity : Activity() {
         col.addView(wire("MORNING CHECK-IN") { checkinDialog() }, lp())
         col.addView(wire("EXACT REMINDERS") { exactReminders() }, lp())
         col.addView(wire("PACKS") { startActivity(Intent(this, PacksActivity::class.java)) }, lp())
+        col.addView(wire("MEMORY") { startActivity(Intent(this, MemoryActivity::class.java)) }, lp())
         col.addView(wire(if (Flavor.ID == "foss") "SUPPORT VEX" else "VEX PRO") { if (Flavor.ID == "foss") supportDialog() else proDialog() }, lp())
         col.addView(wire("CHECK BRAIN") { scope.launch { app.nano.refresh(); renderBrain(); run("brain") } }, lp())
         col.addView(wire("HELP") { run("help") }, lp())
@@ -340,7 +341,13 @@ class MainActivity : Activity() {
             "\nREMINDERS: ${if (Alarms.canExact(this)) "exact" else "approximate (tap EXACT REMINDERS)"}" +
             "\nCHECK-IN: ${if (app.planner.checkinOn) Assistant.fmtTime(app.planner.checkinHour, app.planner.checkinMinute) else "off"}" +
             "\nPACKS: ${app.packs.active().size} on of ${app.packs.installed.size}" + (app.packs.activeSkin()?.let { " · skin: ${it.name}" } ?: "") +
-            "\nBUILD: ${BuildConfig.VERSION_NAME} (${Flavor.ID}) · ${app.monetiser.status()}"
+            "\nBUILD: ${BuildConfig.VERSION_NAME} (${Flavor.ID}) · ${app.monetiser.status()}" +
+            "\n\nVEX CORE\n" + app.core.snapshot(
+                memories = app.memories.size,
+                batterySaver = getSystemService(android.os.PowerManager::class.java).isPowerSaveMode,
+                overlayRunning = OverlayService.running,
+                overlayPaused = OverlayService.appInFront,
+            )
     }
 
     private val animTick = object : Runnable {
@@ -351,7 +358,8 @@ class MainActivity : Activity() {
             val frames = sprites.frames(s.stage, p, facingRight)
             if (frames.isNotEmpty()) spriteView.setImageBitmap(frames[frame++ % frames.size])
             spriteView.alpha = if (s.withered) 0.6f else 1f
-            handler.postDelayed(this, 120)
+            val slow = getSystemService(android.os.PowerManager::class.java).isPowerSaveMode
+            handler.postDelayed(this, if (slow) 200 else 120)
         }
     }
 
@@ -673,6 +681,7 @@ class MainActivity : Activity() {
             Effect.RESTORE -> pickRestore()
             Effect.IDEAS -> { renderIdeas(); selectTabHint() }
             Effect.PLAN -> { runCatching { Alarms.sync(this) }; renderPlan(); renderIdeasBadge() }
+            Effect.MEMORY -> startActivity(Intent(this, MemoryActivity::class.java))
             Effect.REFRESH -> app.changed()
         }
     }

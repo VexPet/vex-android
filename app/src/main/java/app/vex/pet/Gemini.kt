@@ -177,6 +177,10 @@ class OnlineBrain(
     @Volatile var lastOkAt: Long = 0; private set
     @Volatile private var cooldownUntil = 0L
     @Volatile private var src: String = fallback.lastSource
+    private data class Cached(val text: String, val at: Long, val source: String)
+    private val replyCache = java.util.LinkedHashMap<String, Cached>(32, 0.75f, true)
+    @Volatile var lastCacheHit = false; private set
+    private val cacheTtlMs = 10 * 60_000L
 
     override val lastSource: String get() = src
 
@@ -251,10 +255,30 @@ class OnlineBrain(
     }
 
     override suspend fun reply(userText: String, ctx: BrainContext): String {
+        lastCacheHit = false
         if (!active) return viaFallback(userText, ctx)
-        val text = generate(Persona.system(ctx), Persona.turns(userText, ctx), maxTokens = 1024, json = false)
+        val sys = Persona.system(ctx)
+        val turns = Persona.turns(userText, ctx)
+        val key = (sys + "\n" + turns.joinToString { it.first + ":" + it.second }).hashCode().toString() + ":" + userText.trim()
+        synchronized(replyCache) {
+            replyCache[key]?.let { c ->
+                if (clock() - c.at < cacheTtlMs) {
+                    lastCacheHit = true
+                    src = c.source
+                    return c.text
+                }
+            }
+        }
+        val text = generate(sys, turns, maxTokens = 1024, json = false)
             ?.let { Persona.clean(it, ctx.name) }?.takeIf { it.isNotBlank() }
-        if (text != null) { src = "Gemini online"; return text }
+        if (text != null) {
+            src = "Gemini online"
+            synchronized(replyCache) {
+                replyCache[key] = Cached(text, clock(), src)
+                while (replyCache.size > 32) replyCache.remove(replyCache.keys.first())
+            }
+            return text
+        }
         return viaFallback(userText, ctx)
     }
 

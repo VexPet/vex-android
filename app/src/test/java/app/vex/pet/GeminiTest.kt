@@ -209,10 +209,10 @@ class OnlineBrainTest {
         assertTrue(sys.contains("Never ask for passwords"))
         assertFalse("must no longer claim offline", sys.contains("fully offline"))
         val turns = Persona.turns("hello again", c)
-        assertTrue(turns.size <= 9)
+        assertTrue(turns.size <= 17)
         assertEquals("user" to "hello again", turns.last())
         assertTrue(turns.all { it.second.length <= 600 })
-        assertTrue(sys.length + turns.sumOf { it.second.length } < 6000)
+        assertTrue(sys.length + turns.sumOf { it.second.length } < 10_000)
     }
 }
 

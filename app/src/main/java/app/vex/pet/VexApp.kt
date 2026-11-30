@@ -16,6 +16,8 @@ class VexApp : Application() {
     lateinit var rates: Rates; private set
     lateinit var packs: PackManager; private set
     lateinit var monetiser: Monetiser; private set
+    lateinit var memories: MemoryStore; private set
+    lateinit var core: CoreStats; private set
     /** Decoded sprite frames of the active skin pack (pose -> frames), or empty for the built-in squid. */
     @Volatile var skinFrames: Map<String, List<android.graphics.Bitmap>> = emptyMap(); private set
     private val listeners = mutableSetOf<() -> Unit>()
@@ -35,11 +37,14 @@ class VexApp : Application() {
         packs = PackManager(filesDir, appVersion = BuildConfig.VERSION_CODE)
         packs.unlocked = { p -> Flavor.ALL_PACKS_FREE || monetiser.packUnlocked(p.premium, p.productId) }
         ideas.dailyCap = { monetiser.ideasPerDay() }
+        memories = MemoryStore(filesDir)
+        core = CoreStats(java.io.File(filesDir, "core-stats.json"))
         val assistant = Assistant(planner, rates, reminderHint = { reminderHint() })
         engine = Engine(store, online, ideas = ideas, helper = OnlineIdeaHelper(online), brainStatus = { brainStatus() },
             assistant = assistant, intents = OnlineIntentHelper(online), packs = packs, planner = planner,
+            memories = memories, core = core,
             promptRunner = { system, prompt -> if (online.active) online.generate(system, listOf("user" to prompt), 700, json = false) else null })
-        backup = BackupManager(this, store, vault, ideas, planner, packs)
+        backup = BackupManager(this, store, vault, ideas, planner, packs, memories)
         monetiser.onChange = { applyTier(); packsChanged() }
         applyTier()
         applySkin()

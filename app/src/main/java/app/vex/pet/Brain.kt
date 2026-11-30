@@ -10,6 +10,8 @@ data class BrainContext(
     val notes: List<Note>,
     val recent: List<ChatTurn>,
     val behavior: Behavior = Behavior(),
+    val memories: List<Memory> = emptyList(),
+    val nowLabel: String = "",
 )
 
 interface Brain {
@@ -35,18 +37,26 @@ class RuleBrain(private val pick: (Int) -> Int = { n -> (0 until n).random() }) 
     }
 
     private fun respondBase(userText: String, ctx: BrainContext): String {
-        val t = userText.lowercase()
+        val t = userText.lowercase().trim()
         fun has(vararg w: String) = w.any { Regex("""\b${Regex.escape(it)}\b""").containsMatchIn(t) }
+        // loose greetings: "helo", "hii", "whats up"
+        val greeting = has("hi", "hello", "hey", "yo", "morning", "evening", "howdy", "sup", "whats up", "what's up", "heya")
+            || t in setOf("helo", "hii", "helooo", "hiya", "yo yo")
+        val hit = ctx.memories.firstOrNull()
         return when {
             t.isBlank() -> "I heard static. Very artistic."
-            has("hi", "hello", "hey", "yo", "morning", "evening") && ctx.behavior.greeting.isNotBlank() -> ctx.behavior.greeting
-            has("hi", "hello", "hey", "yo", "morning", "evening") ->
+            greeting && ctx.behavior.greeting.isNotBlank() -> ctx.behavior.greeting
+            greeting ->
                 one("Hey. I was guarding the screen. From what? Exactly.", "You're back. I pretended not to notice. Badly.", "Hello, warm-blooded friend.")
-            has("thanks", "thank you", "cheers", "ta") ->
+            has("good night", "goodnight", "night night", "gnight") ->
+                one("Night. I'll keep one eye open. The other seven are off duty.", "Sleep well. I'll still be here in the morning, slightly greener.")
+            has("good morning") ->
+                one("Morning. The screen survived the night. I take partial credit.", "Good morning. Coffee first, then we can plot.")
+            has("thanks", "thank you", "cheers", "ta", "thx", "ty") ->
                 one("Anytime. I accept payment in snacks.", "Noted, filed, cherished.", "You're welcome. Tell no one I'm nice.")
             has("love", "like you", "cute", "good boy", "best") ->
                 one("I'm a tentacled hunter machine. I am not blushing. My eyes are just… greener.", "Affection detected. Tentacles wiggling involuntarily.")
-            has("sad", "tired", "stressed", "bad day", "lonely", "upset") ->
+            has("sad", "tired", "stressed", "bad day", "lonely", "upset", "anxious", "overwhelmed") ->
                 one("Come here. I'll hover menacingly at whatever's bothering you.", "Rough one? Drink some water, then tell me one small thing to do next.", "I'm right here. Small steps. I'll keep watch.")
             has("bored", "boring") ->
                 one("Say \"zero g\" and watch me drift like a lost satellite.", "We could play. Or I could stare at you. Your call.")
@@ -54,12 +64,16 @@ class RuleBrain(private val pick: (Int) -> Int = { n -> (0 until n).random() }) 
                 one("Why did the squid cross the screen? To get to the other tab.", "I tried to write a joke about tentacles. It got out of hand. Eight times.")
             has("who are you", "what are you", "your name") ->
                 "I'm ${ctx.name}. Biomechanical squid, part-time pet, full-time lurker. I live on this phone."
-            has("hungry", "food", "eat") ->
+            has("hungry", "food", "eat") && !has("remember") ->
                 "If you're offering, say \"feed\". If you're asking about you, go eat something real."
             has("weather", "news", "search", "google", "internet") ->
                 "My offline brain can't browse the web. Turn on the ONLINE BRAIN in MORE for smarter chat, or ask me to take a note."
+            has("remember", "told you", "tell you", "you know about") && hit != null ->
+                "Yes — I have this: ${hit.text}. Say \"memories\" to see everything I'm keeping."
+            hit != null && t.endsWith("?") ->
+                "I do have this on file: ${hit.text}. If that's not what you meant, tell me and I'll add it."
             t.endsWith("?") ->
-                one("Good question. My offline brain is small, so I'll say: trust your gut, then check twice.", "Hmm. I'd need a bigger brain for that one. Want me to note it so you remember to look it up?")
+                one("Good question. My offline brain is small, so I'll say: trust your gut, then check twice.", "Hmm. I'd need a bigger brain for that one. Want me to remember it so you can look it up later?")
             else -> one("Mm-hm. Logged in my squishy memory.", "Interesting. Tell me more, or say \"help\" for my tricks.", "I'm listening. Tentacles at attention.")
         }
     }
@@ -74,21 +88,30 @@ object Persona {
     /** System instruction (online brain and Nano). Persona text comes from the approved behaviour. */
     fun system(ctx: BrainContext): String {
         val notes = ctx.notes.takeLast(6).joinToString("\n") { "- ${it.text.take(160)}" }.ifBlank { "(none)" }
+        val mems = ctx.memories.take(8).joinToString("\n") { "- ${it.text.take(200)}" }.ifBlank { "(none)" }
+        val when_ = ctx.nowLabel.ifBlank { "now" }
         return """
-You are ${ctx.name}, a small biomechanical squid pet who lives on the user's phone.
+You are ${ctx.name}, a small biomechanical squid who lives on the user's phone and talks like a close, slightly sarcastic friend.
 Personality: ${ctx.behavior.persona}
+How you talk: 1-4 short sentences, plain text, no markdown unless asked. Stay in character. If you use a remembered fact, mention it naturally — don't recite a list.
 $SAFETY
-Current stats: ${ctx.statsLine}
-Things the user asked you to remember:
+It is $when_. Current stats: ${ctx.statsLine}
+Long-term memories (facts the user asked you to keep, plus a few notes you wrote yourself):
+$mems
+Short notes:
 $notes
 """.trim()
     }
 
     /** Recent chat as role/text pairs ending with the new user message (the engine already logged it, so drop that duplicate). */
-    fun turns(userText: String, ctx: BrainContext): List<Pair<String, String>> {
-        var recent = ctx.recent.takeLast(9)
+    fun turns(userText: String, ctx: BrainContext, maxTurns: Int = 16): List<Pair<String, String>> {
+        var recent = ctx.recent.takeLast(maxTurns + 1)
         if (recent.isNotEmpty() && recent.last().who == "me" && recent.last().text.trim() == userText.trim()) recent = recent.dropLast(1)
-        val out = recent.takeLast(8).map { (if (it.who == "me") "user" else "model") to it.text.take(300) }.toMutableList()
+        val kept = recent.takeLast(maxTurns)
+        val out = kept.mapIndexed { i, turn ->
+            val cap = if (i >= kept.size - 4) 400 else 220
+            (if (turn.who == "me") "user" else "model") to turn.text.take(cap)
+        }.toMutableList()
         out += "user" to userText.take(600)
         return out
     }

@@ -19,6 +19,7 @@ object Alarms {
     const val CH_CHECKIN = "checkin"
     private const val CHECKIN_REQ = 900_000_001
     const val BACKUP_OFFSET = 500_000_000
+    private val scheduledIds = java.util.Collections.synchronizedSet(mutableSetOf<Int>())
 
     fun canExact(c: Context): Boolean {
         if (Build.VERSION.SDK_INT < 31) return true
@@ -52,6 +53,10 @@ object Alarms {
     fun sync(c: Context) {
         val app = VexApp.of(c); val planner = app.planner
         val now = System.currentTimeMillis()
+        val live = planner.upcoming().map { it.id }.toSet()
+        // Cancel alarms for reminders that were edited or deleted, so they don't wake the phone for nothing.
+        (scheduledIds - live).forEach { cancel(c, it) }
+        scheduledIds.clear(); scheduledIds += live
         for (r in planner.upcoming()) set(c, if (r.at <= now) now + 3_000 else r.at, pi(c, ACTION_REMIND, r.id), pi(c, ACTION_REMIND, BACKUP_OFFSET + r.id))
         val am = c.getSystemService(AlarmManager::class.java)
         val cp = pi(c, ACTION_CHECKIN, CHECKIN_REQ)
