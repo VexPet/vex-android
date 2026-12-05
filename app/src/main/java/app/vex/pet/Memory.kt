@@ -12,7 +12,17 @@ data class Memory(
     val kind: String,          // "fact" or "summary"
     val at: Long,
     val tokens: List<String> = Retrieve.tokens(text),
-)
+    /** Imported document: file name, a per-import group id, the paragraph it came from and how many paragraphs it has. Null/0 for facts the user typed. */
+    val src: String? = null,
+    val doc: String? = null,
+    val pos: Int = 0,
+    val posOf: Int = 0,
+) {
+    val fromDoc: Boolean get() = doc != null
+}
+
+/** One imported document, as the memory store sees it. */
+data class DocInfo(val id: String, val name: String, val facts: Int, val at: Long, val summary: String?)
 
 /**
  * On-device long-term memory. Plain JSON, included in encrypted backups, never written to logs.
@@ -45,6 +55,57 @@ class MemoryStore(private val dir: File, private val clock: () -> Long = System:
         val tmp = File(dir, ".memory.json.tmp")
         tmp.writeText(JSONObject().put("summarizedUpTo", summarizedUpTo).put("items", a).toString())
         if (!tmp.renameTo(file)) { file.writeText(tmp.readText()); tmp.delete() }
+    }
+
+    /** Facts and notes the user (or a chat) made, not imported from a document. */
+    fun personal(): List<Memory> = synchronized(this) { items.filter { !it.fromDoc } }
+
+    /** Imported documents, newest first. */
+    @Synchronized fun documents(): List<DocInfo> =
+        items.filter { it.doc != null }.groupBy { it.doc!! }.map { (id, ms) ->
+            DocInfo(id, ms.first().src ?: "document", ms.count { it.kind == "fact" }, ms.maxOf { it.at }, ms.firstOrNull { it.kind == KIND_DOC_SUMMARY }?.text)
+        }.sortedByDescending { it.at }
+
+    @Synchronized fun docFacts(docId: String): List<Memory> = items.filter { it.doc == docId && it.kind == "fact" }.sortedBy { it.pos }
+
+    /** How many more imported-document memories fit before the document store is full. */
+    @Synchronized fun docRoomLeft(): Int = (DOC_MAX - items.count { it.fromDoc }).coerceAtLeast(0)
+
+    /** Texts of every stored memory, for de-duplicating an import against what Vex already knows. */
+    @Synchronized fun texts(): List<String> = items.map { it.text }
+
+    /**
+     * Save facts from one imported document as a group (one save to disk). Skips anything that duplicates a stored
+     * memory, never evicts the user's own facts, and stops at [DOC_MAX]. Returns how many facts were stored.
+     */
+    @Synchronized fun addImported(docName: String, facts: List<ImportedFact>, summary: String?, docId: String = newId()): ImportResult {
+        val index = DupIndex(items.map { it.text })
+        val name = docName.replace(Regex("[\\p{Cc}\\p{Cf}]"), " ").trim().take(80).ifBlank { "document" }
+        val now = clock()
+        var room = DOC_MAX - items.count { it.fromDoc }
+        var saved = 0; var dup = 0; var full = 0
+        if (!summary.isNullOrBlank() && room > 0) {
+            items += Memory(newId(), summary.take(SUMMARY_MAX), KIND_DOC_SUMMARY, now, src = name, doc = docId)
+            room--
+        }
+        for (f in facts) {
+            if (room <= 0) { full++; continue }
+            val t = f.text.take(TEXT_MAX)
+            if (index.isDup(t)) { dup++; continue }
+            index.add(t)
+            items += Memory(newId(), t, "fact", now, src = name, doc = docId, pos = f.pos, posOf = f.posOf)
+            room--; saved++
+        }
+        if (saved == 0 && items.none { it.doc == docId && it.kind == KIND_DOC_SUMMARY }) return ImportResult(docId, 0, dup, full)
+        trim(); save()
+        return ImportResult(docId, saved, dup, full)
+    }
+
+    /** Forget everything that came from one imported document (its facts and its summary). */
+    @Synchronized fun removeDocument(docId: String): Int {
+        val gone = items.filter { it.doc == docId }
+        if (gone.isEmpty()) return 0
+        items.removeAll(gone.toSet()); save(); return gone.size
     }
 
     /** Add a user-told fact. Returns null if the text is empty, too long, a link, or a duplicate. */
@@ -87,7 +148,9 @@ class MemoryStore(private val dir: File, private val clock: () -> Long = System:
         val qTok = Retrieve.tokens(query)
         if (qTok.isEmpty()) return emptyList()
         val idf = Retrieve.idf(items.map { it.tokens } + listOf(qTok))
-        return items.map { it to Retrieve.cosine(qTok, it.tokens, idf) * (if (it.kind == "fact") 1.15 else 1.0) }
+        val qSet = qTok.toHashSet()
+        return items.filter { m -> m.tokens.any { it in qSet } }
+            .map { it to Retrieve.cosine(qTok, it.tokens, idf) * (if (it.kind == "fact" && !it.fromDoc) 1.15 else 1.0) }
             .filter { it.second >= 0.12 }
             .sortedByDescending { it.second }
             .take(limit)
@@ -130,11 +193,19 @@ class MemoryStore(private val dir: File, private val clock: () -> Long = System:
         return items.size
     }
 
-    private fun trim() { while (items.size > MAX) items.removeAt(0) }
+    /** The user's own memories keep the old cap of [MAX]; imported documents have their own, separate cap, so one can never push out the other. */
+    private fun trim() {
+        while (items.count { !it.fromDoc } > MAX) items.removeAt(items.indexOfFirst { !it.fromDoc })
+        while (items.count { it.fromDoc } > DOC_MAX) items.removeAt(items.indexOfFirst { it.fromDoc })
+    }
 
     companion object {
         const val MAX = 400
         const val TEXT_MAX = 400
+        /** Separate cap for facts and summaries that came from imported documents. */
+        const val DOC_MAX = 6000
+        const val SUMMARY_MAX = 600
+        const val KIND_DOC_SUMMARY = "docsummary"
         const val MIN_TURNS_FOR_SUMMARY = 8
         private val COMMANDISH = Regex(
             """^(note|remember|forget|remind|todo|timer|feed|pet|play|sleep|wake|help|quiz|routine|prompt|open|call|text|backup|restore)\b""",
@@ -143,11 +214,18 @@ class MemoryStore(private val dir: File, private val clock: () -> Long = System:
         fun clean(raw: String): String? = Validator.text(raw.trim().trimEnd('.', '!', ' '), 4, TEXT_MAX)
         fun looksLikeCommand(s: String) = COMMANDISH.containsMatchIn(s.trim())
         private fun newId() = UUID.randomUUID().toString().take(12)
-        private fun toJson(m: Memory) = JSONObject().put("id", m.id).put("text", m.text).put("kind", m.kind).put("at", m.at)
+        private fun toJson(m: Memory) = JSONObject().put("id", m.id).put("text", m.text).put("kind", m.kind).put("at", m.at).apply {
+            if (m.doc != null) put("doc", m.doc).put("src", m.src ?: "document").put("pos", m.pos).put("of", m.posOf)
+        }
         private fun fromJson(o: JSONObject): Memory? {
             val text = o.optString("text"); if (text.isBlank()) return null
             val kind = o.optString("kind", "fact").ifBlank { "fact" }
-            return Memory(o.optString("id").ifBlank { newId() }, text.take(TEXT_MAX), kind, o.optLong("at"))
+            val doc = o.optString("doc", "").ifBlank { null }
+            return Memory(
+                o.optString("id").ifBlank { newId() }, text.take(if (kind == KIND_DOC_SUMMARY) SUMMARY_MAX else TEXT_MAX), kind, o.optLong("at"),
+                src = if (doc != null) o.optString("src", "document").take(80) else null, doc = doc?.take(40),
+                pos = if (doc != null) o.optInt("pos") else 0, posOf = if (doc != null) o.optInt("of") else 0,
+            )
         }
     }
 }
@@ -161,6 +239,8 @@ object Retrieve {
         "can", "will", "im", "ive", "dont", "its",
     )
     private val SPLIT = Regex("[^a-z0-9]+")
+
+    fun isStop(t: String) = t in STOP
 
     fun tokens(s: String): List<String> =
         s.lowercase().split(SPLIT).filter { it.length >= 2 && it !in STOP }

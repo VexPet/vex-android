@@ -35,7 +35,7 @@ class Engine(
 
     fun context(query: String = ""): BrainContext {
         val q = query.ifBlank { store.chat.lastOrNull()?.text.orEmpty() }
-        val mems = memories?.let { it.relevant(q).ifEmpty { it.all().filter { m -> m.kind == "fact" }.takeLast(4) } } ?: emptyList()
+        val mems = memories?.let { it.relevant(q).ifEmpty { it.all().filter { m -> m.kind == "fact" && !m.fromDoc }.takeLast(4) } } ?: emptyList()
         val when_ = try { nowLabel(clock()) } catch (_: Exception) { "" }
         return BrainContext(
             store.state.name, store.state.summary(), store.notes.toList(), store.chat.toList(),
@@ -237,16 +237,19 @@ class Engine(
     }
 
     private fun listMemories(): String {
-        val all = memories?.all().orEmpty()
-        if (all.isEmpty()) return "I don't have any long-term memories yet. Say \"remember that …\" and I'll keep it."
+        val all = memories?.personal().orEmpty()
+        val docs = memories?.documents().orEmpty()
+        if (all.isEmpty() && docs.isEmpty()) return "I don't have any long-term memories yet. Say \"remember that …\" and I'll keep it."
+        val docLine = if (docs.isEmpty()) "" else "\nPlus ${docs.sumOf { it.facts }} fact${if (docs.sumOf { it.facts } == 1) "" else "s"} from ${docs.size} imported document${if (docs.size == 1) "" else "s"} (ask \"what do you remember about …\" to search them)."
+        if (all.isEmpty()) return "I have no personal memories yet.$docLine"
         return "I have ${all.size} memor${if (all.size == 1) "y" else "ies"} (MORE → MEMORY to edit):\n" +
-            all.takeLast(12).reversed().joinToString("\n") { "• ${it.text}" }
+            all.takeLast(12).reversed().joinToString("\n") { "• ${it.text}" } + docLine
     }
 
     private fun recall(q: String): String {
         val hits = memories?.relevant(q, 5).orEmpty()
         if (hits.isEmpty()) return "I don't have a memory about \"$q\" yet. Tell me with \"remember that …\"."
-        return "Here's what I have about \"$q\":\n" + hits.joinToString("\n") { "• ${it.text}" }
+        return "Here's what I have about \"$q\":\n" + hits.joinToString("\n") { "• ${it.text}" + (it.src?.let { s -> " (from $s)" } ?: "") }
     }
 
     private fun forgetMemory(q: String): String {

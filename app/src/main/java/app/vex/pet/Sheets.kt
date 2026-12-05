@@ -151,6 +151,7 @@ class QuickCaptureActivity : VexSheet() {
 /** "Share → Vex" from any app: text, links or a picture. Vex sums it up and offers note / to-do / reminder. */
 class ShareActivity : VexSheet() {
     private var sharedText = ""
+    private var fullText = ""
     private var subject: String? = null
     private var summary = ""
     private var imageBytes: ByteArray? = null
@@ -163,13 +164,18 @@ class ShareActivity : VexSheet() {
         // A shared pack file (.vexpack / .json) or pasted pack JSON goes to the PACKS screen, which validates it.
         @Suppress("DEPRECATION") val anyStream: Uri? = i.getParcelableExtra(Intent.EXTRA_STREAM)
         if (anyStream != null && i.type?.startsWith("image/") != true) {
-            startActivity(Intent(this, PacksActivity::class.java).setData(anyStream).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION))
+            // A text file (.txt / .md / text/*) is digested into memory; anything else (a .vexpack, a .json) goes to PACKS.
+            val fileName = DocImportActivity.describe(this, anyStream).first.orEmpty()
+            val textual = i.type?.startsWith("text/") == true || Regex("(?i).*\\.(txt|md|markdown|text|log|csv)$").matches(fileName)
+            val target = if (textual) DocImportActivity::class.java else PacksActivity::class.java
+            startActivity(Intent(this, target).setData(anyStream).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION))
             finish(); return
         }
         val txt = i.getStringExtra(Intent.EXTRA_TEXT).orEmpty()
         if (txt.length <= PackLimits.MAX_MANIFEST && txt.trimStart().startsWith("{") && txt.contains("\"vex-pack\"")) {
             startActivity(Intent(this, PacksActivity::class.java).putExtra(PacksActivity.EXTRA_PACK_TEXT, txt)); finish(); return
         }
+        fullText = txt
         sharedText = txt.take(20_000)
         subject = i.getStringExtra(Intent.EXTRA_SUBJECT)
         @Suppress("DEPRECATION")
@@ -181,6 +187,7 @@ class ShareActivity : VexSheet() {
         col.addView(sumView)
         col.addView(row(btn("SAVE TO NOTES") { saveNote() }, btn("MAKE TO-DO") { makeTodo() }))
         col.addView(row(btn("REMIND ME") { remind() }, btn("CLOSE") { finish() }))
+        if (fullText.length >= 40) col.addView(row(btn("DIGEST INTO MEMORY") { digestIntoMemory() }))
         setContentView(ScrollView(this).apply { addView(col) })
 
         scope.launch {
@@ -218,6 +225,17 @@ class ShareActivity : VexSheet() {
         val dir = File(filesDir, "shared").apply { mkdirs() }
         val f = File(dir, "shared-${System.currentTimeMillis()}.jpg"); f.writeBytes(b)
         return f.name
+    }
+
+    /** Hands the full shared text (not just the first 20,000 characters) to the document importer via a private cache file. */
+    private fun digestIntoMemory() {
+        val bytes = fullText.toByteArray()
+        if (bytes.size > DocLimits.MAX_BYTES) { toast(DocStream.tooBig(bytes.size.toLong()).userMessage); return }
+        val f = File(DocImportActivity.importDir(this).apply { mkdirs() }, "share-${System.currentTimeMillis()}.txt")
+        f.writeBytes(bytes)
+        val name = subject?.takeIf { it.isNotBlank() }?.take(60) ?: "Shared text " + SimpleDateFormat("d MMM h:mm a", Locale.getDefault()).format(Date())
+        startActivity(Intent(this, DocImportActivity::class.java).putExtra(DocImportActivity.EXTRA_CACHE_FILE, f.name).putExtra(DocImportActivity.EXTRA_NAME, name))
+        finish()
     }
 
     private fun title() = ShareText.title(summary, sharedText)

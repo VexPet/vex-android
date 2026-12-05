@@ -49,6 +49,7 @@ SDK: /workspace/android-sdk (local.properties). JDK 21. AGP 9.5.3, Kotlin plugin
 ## v1.4.0
 - Smarter brain: richer system prompt, last 16 chat messages, relevant long-term memories in context. Utility requests (reminders, timers, maths, conversions) are rewritten on-device first; the online brain is only asked when that fails.
 - `MemoryStore`: facts ("remember that …") and extractive chat summaries, TF-IDF retrieval, MEMORY screen, included in backups, never logged.
+- Document import (`DocDigest.kt`, `DocImportActivity`): MEMORY → IMPORT DOCUMENT (system file picker, no storage permission) or Share → Vex for `.txt`/`.md`/text. Up to 8 MB, streamed in chunks off the main thread with progress and cancel. Offline digest: paragraphs → sentences → TF-IDF + dates/numbers/names scoring → de-duplicated facts (with source file and paragraph) plus a short extractive summary, reviewed before saving; delete a document to remove its facts. Optional per-import "deeper digest" sends up to 12 chunks to Gemini (own key, off by default, warned).
 - Battery: overlay ticker pauses while hidden or the screen is off (15 s wake), 6 fps in system battery saver; stale reminder alarms are cancelled. Online replies are cached briefly.
 - VEX CORE card in MORE shows real counts and last response time.
 
