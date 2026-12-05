@@ -111,6 +111,10 @@ class LaptopActivity : VexSheet() {
     private lateinit var statusText: TextView
     private lateinit var linkText: TextView
     private lateinit var msgText: TextView
+    private lateinit var ciText: TextView
+    private var ciAt = 0L
+    private var ciInFlight = false
+    private var ciUrl: String? = null
     private lateinit var paired: View
     private lateinit var unpaired: View
     private lateinit var chatScroll: ScrollView
@@ -180,7 +184,13 @@ class LaptopActivity : VexSheet() {
         statusText = text(12f).apply { setPadding(0, dp(6), 0, 0) }
         linkText = text(10f, MainActivity.DIM)
         msgText = text(11f, MainActivity.HOT).apply { visibility = View.GONE }
+        ciText = text(11f, MainActivity.DIM).apply {
+            setPadding(dp(8), dp(6), dp(8), dp(6)); text = "CI · checking…"
+            background = GradientDrawable().apply { setColor(Skin.background); setStroke(dp(1), MainActivity.DIM) }
+            setOnClickListener { ciUrl?.let { openCi(it) } }
+        }
         c.addView(statusText); c.addView(linkText); c.addView(msgText)
+        c.addView(ciText, lp())
         c.addView(row(btn("FEED") { care("feed") }, btn("TOUCH") { care("touch") }, btn("ZERO-G") { zeroG() }))
         val tabRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         listOf("CHAT", "PROPOSALS").forEachIndexed { i, l ->
@@ -251,12 +261,43 @@ class LaptopActivity : VexSheet() {
                     Triple(r.status(), if (wantChat) r.chat() else null, if (wantProps) r.proposals() else null)
                 }
                 renderStatus(st)
+                refreshCi()
                 chat?.let { renderChat(it) }
                 props?.let { renderProposals(it) }
             } catch (e: LaptopAuthException) { onAuthFailed() }
             catch (e: IOException) { linkText.text = "laptop offline: ${e.message ?: "no answer"} · retrying" }
             finally { inFlight = false }
         }
+    }
+
+    /** CI card: read-only, at most once a minute on Tailscale and every two on a tunnel (ngrok's free plan is metered). */
+    private fun refreshCi(force: Boolean = false) {
+        val r = remote ?: return
+        if (authFailed || ciInFlight) return
+        val every = if (r.session.pollMs <= LaptopPoll.TAILSCALE_MS) 60_000L else 120_000L
+        val now = System.currentTimeMillis()
+        if (!force && now - ciAt < every) return
+        ciAt = now; ciInFlight = true
+        scope.launch {
+            try {
+                val ci = withContext(Dispatchers.IO) { r.ci() }
+                ciUrl = ci.openUrl()
+                ciText.text = ci.summary(System.currentTimeMillis() / 1000) + if (ciUrl != null) "\n(tap to open the latest run)" else ""
+            } catch (e: LaptopAuthException) { onAuthFailed() }
+            catch (e: LaptopHttpException) {
+                ciUrl = null
+                ciText.text = if (e.code == 404) "CI · the laptop doesn't offer CI status yet (needs Vex batch 45)" else "CI · laptop answered HTTP ${e.code}"
+            }
+            catch (e: IOException) { /* the status line already says the laptop is offline */ }
+            finally { ciInFlight = false }
+        }
+    }
+
+    private fun openCi(url: String) {
+        if (!LaptopCi.safeUrl(url)) return
+        AlertDialog.Builder(this).setTitle("Open CI run?").setMessage(url)
+            .setPositiveButton("OPEN") { _, _ -> startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse(url))) }
+            .setNegativeButton("CANCEL", null).show()
     }
 
     private fun <T> run(work: (LaptopRemote) -> T, done: (T) -> Unit) {

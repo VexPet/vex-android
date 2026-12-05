@@ -22,6 +22,8 @@ class FakeLaptop : HttpTransport {
     val down = mutableSetOf<String>()          // hosts that refuse connections
     val readTimeout = mutableSetOf<String>()   // hosts that accept then time out
     var code = 200
+    var ci404 = false
+    var ciJson = """{"ok":true,"checked":1796481784,"overall":"failed","sources":[{"provider":"github","project":"VexPet/vex-android","ok":true,"runs":[{"id":"1","ref":"laptop-tab","sha":"abc1234","status":"failed","updated":"2026-12-06T01:00:00Z","url":"https://github.com/VexPet/vex-android/actions/runs/1","title":"x"}]},{"provider":"gitlab","project":"g/p","ok":false,"error":"project not found or private","runs":[]}]}"""
     var proposals = """{"ok":true,"nonce":"n1","pending_count":1,"failed_hidden":0,"items":[{"id":"ab12","title":"Tidy","risk":"low","files":["tools.py"],"status":"pending","kind":"code","can_redraft":false,"diff":"+x"}]}"""
     private fun answer(m: String, url: String, h: Map<String, String>, body: String?): HttpResponse {
         reqs += Req(m, url, h, body)
@@ -32,6 +34,7 @@ class FakeLaptop : HttpTransport {
         val path = java.net.URI(url).path
         return HttpResponse(200, when (path) {
             "/api/status" -> """{"ok":true,"name":"Vex","stage_label":"Imp Kit","generation":2,"hunger":40.5,"energy":80,"mood":55,"bond":12,"sleeping":false,"brain":"groq","ticker":"CPU 5%","links":{"primary":"https://$TS","alt":"https://$NG"}}"""
+            "/api/ci" -> if (ci404) """{"ok":false,"error":"not found"}""" else ciJson
             "/api/chat" -> """{"ok":true,"messages":[{"id":"1","role":"user","content":"hi"},{"id":"2","role":"assistant","content":"yo"}]}"""
             "/api/action" -> """{"ok":true,"line":"nom","status":{"name":"Vex","hunger":90}}"""
             "/api/motion" -> if (m == "GET") """{"nonce":"m1"}""" else """{"ok":true,"message":"Zero-G on."}"""
@@ -217,5 +220,58 @@ class LaptopTest {
     @Test fun statusCarriesOfferedLinks() {
         val s = remote(FakeLaptop()).status()
         assertEquals("https://$TS" to "https://$NG", s.links)
+    }
+
+    // ---- CI card (read-only /api/ci) ----
+    @Test fun ciIsAllowedPathAndParses() {
+        val f = FakeLaptop()
+        val ci = remote(f).ci()
+        assertEquals("failed", ci.overall)
+        assertEquals(2, ci.sources.size)
+        assertEquals("abc1234", ci.sources[0].runs[0].sha)
+        assertEquals("GET", f.reqs.last().method)
+        assertEquals("https://$TS/api/ci", f.reqs.last().url)
+        assertEquals(TOKEN, f.reqs.last().headers["X-Vex-Token"])
+        assertFalse(f.reqs.last().url.contains(TOKEN))
+    }
+
+    @Test fun ciSummaryReadsPlainly() {
+        val ci = remote(FakeLaptop()).ci()
+        val now = java.time.Instant.parse("2026-12-06T01:12:00Z").epochSecond
+        val text = ci.summary(now)
+        assertTrue(text, text.startsWith("CI · FAILING"))
+        assertTrue(text, text.contains("GitHub VexPet/vex-android: FAILING · laptop-tab @abc1234 · 12 min ago"))
+        assertTrue(text, text.contains("GitLab g/p: project not found or private"))
+    }
+
+    @Test fun ciPendingAndEmptyAndStale() {
+        assertEquals("CI · checking…", LaptopParse.ci(JSONObject("""{"ok":true,"pending":true,"sources":[]}""")).summary(0))
+        assertTrue(LaptopParse.ci(JSONObject("""{"ok":true,"sources":[]}""")).summary(0).contains("no projects"))
+        val stale = LaptopParse.ci(JSONObject("""{"overall":"passed","stale":true,"sources":[{"provider":"github","project":"o/r","ok":true,"runs":[]}]}"""))
+        assertTrue(stale.summary(0).contains("(old data)"))
+        assertTrue(stale.summary(0).contains("no runs yet"))
+    }
+
+    @Test fun ciOpenUrlOnlyForGithubOrGitlabHttps() {
+        assertTrue(LaptopCi.safeUrl("https://github.com/a/b/actions/runs/1"))
+        assertTrue(LaptopCi.safeUrl("https://gitlab.com/a/b/-/pipelines/1"))
+        assertFalse(LaptopCi.safeUrl("http://github.com/a"))
+        assertFalse(LaptopCi.safeUrl("https://evil.example/github.com"))
+        assertFalse(LaptopCi.safeUrl("https://user@github.com/a"))
+        assertFalse(LaptopCi.safeUrl("javascript:alert(1)"))
+        val bad = LaptopParse.ci(JSONObject("""{"sources":[{"provider":"github","project":"o/r","ok":true,"runs":[{"ref":"m","status":"passed","url":"https://evil.example/x"}]}]}"""))
+        assertNull(bad.openUrl())
+        assertEquals("https://github.com/VexPet/vex-android/actions/runs/1", remote(FakeLaptop()).ci().openUrl())
+    }
+
+    @Test fun ciOldLaptopAnswers404WithoutBreakingOtherCalls() {
+        val f = FakeLaptop(); f.code = 404
+        try { remote(f).ci(); fail("expected 404") } catch (e: LaptopHttpException) { assertEquals(404, e.code) }
+    }
+
+    @Test fun ciIsStillTokenGatedAndHostLocked() {
+        try { remote(FakeLaptop(), token = null).ci(); fail("needs token") } catch (_: LaptopAuthException) {}
+        val f = FakeLaptop(); f.code = 401
+        try { remote(f).ci(); fail("auth") } catch (_: LaptopAuthException) {}
     }
 }

@@ -144,7 +144,7 @@ class LaptopClient(
     private val readMs: Int = 15_000,
 ) {
     companion object {
-        val PATHS = setOf("/api/status", "/api/chat", "/api/action", "/api/motion", "/api/proposals")
+        val PATHS = setOf("/api/status", "/api/chat", "/api/action", "/api/motion", "/api/proposals", "/api/ci")
         const val HEADER = "X-Vex-Token"
     }
 
@@ -269,6 +269,22 @@ data class LaptopProposal(
 data class LaptopProposals(val nonce: String, val items: List<LaptopProposal>, val pending: Int, val failedHidden: Int)
 
 object LaptopParse {
+    fun ci(o: JSONObject): LaptopCi {
+        val a = o.optJSONArray("sources") ?: JSONArray()
+        val sources = (0 until minOf(a.length(), 4)).mapNotNull { i ->
+            val x = a.optJSONObject(i) ?: return@mapNotNull null
+            val ra = x.optJSONArray("runs") ?: JSONArray()
+            val runs = (0 until minOf(ra.length(), 5)).mapNotNull { j ->
+                val r = ra.optJSONObject(j) ?: return@mapNotNull null
+                CiRun(r.optString("ref").take(60), r.optString("sha").take(12), r.optString("status", "unknown").take(12),
+                    r.optString("updated").take(30), r.optString("url").take(300), r.optString("title").take(80))
+            }
+            CiSource(x.optString("provider").take(10), x.optString("project").take(120), x.optBoolean("ok", false), x.optString("error").take(60), runs)
+        }
+        return LaptopCi(o.optString("overall", "unknown").take(12), o.optLong("checked", 0L), o.optBoolean("stale", false),
+            o.optBoolean("pending", false), sources)
+    }
+
     private fun strings(a: JSONArray?) = (0 until (a?.length() ?: 0)).mapNotNull { a!!.optString(it).takeIf { s -> s.isNotBlank() } }
 
     fun chat(o: JSONObject): List<LaptopChat> {
@@ -293,6 +309,45 @@ object LaptopParse {
             )
         }
         return LaptopProposals(o.optString("nonce"), items, o.optInt("pending_count", items.count { it.status == "pending" }), o.optInt("failed_hidden", 0))
+    }
+}
+
+/** One CI run as the laptop's read-only /api/ci reports it. */
+data class CiRun(val ref: String, val sha: String, val status: String, val updated: String, val url: String, val title: String)
+data class CiSource(val provider: String, val project: String, val ok: Boolean, val error: String, val runs: List<CiRun>)
+data class LaptopCi(val overall: String, val checked: Long, val stale: Boolean, val pending: Boolean, val sources: List<CiSource>) {
+    /** Plain-text card body. [nowSec] is passed in so tests are deterministic. */
+    fun summary(nowSec: Long): String {
+        if (pending && sources.isEmpty()) return "CI · checking…"
+        if (sources.isEmpty()) return "CI · no projects configured on the laptop"
+        val head = "CI · ${label(overall)}" + if (stale) " (old data)" else ""
+        val lines = sources.map { s ->
+            val name = (if (s.provider == "gitlab") "GitLab " else "GitHub ") + s.project
+            val r = s.runs.firstOrNull()
+            when {
+                !s.ok -> "$name: ${s.error.ifBlank { "unavailable" }}"
+                r == null -> "$name: no runs yet"
+                else -> "$name: ${label(r.status)} · ${r.ref.ifBlank { "?" }}${if (r.sha.isNotBlank()) " @${r.sha}" else ""}${ago(r.updated, nowSec)}"
+            }
+        }
+        return (listOf(head) + lines).joinToString("\n")
+    }
+
+    /** First run link on github.com / gitlab.com over https, for tap-to-open. Anything else is ignored. */
+    fun openUrl(): String? = sources.asSequence().flatMap { it.runs.asSequence() }.map { it.url }.firstOrNull { safeUrl(it) }
+
+    companion object {
+        fun label(status: String) = when (status) {
+            "passed" -> "PASSING"; "failed" -> "FAILING"; "running" -> "RUNNING"; "queued" -> "QUEUED"; "cancelled" -> "CANCELLED"; else -> "UNKNOWN"
+        }
+        fun safeUrl(u: String): Boolean = runCatching {
+            val x = URI(u); x.scheme == "https" && x.rawUserInfo == null && (x.host == "github.com" || x.host == "gitlab.com")
+        }.getOrDefault(false)
+        internal fun ago(iso: String, nowSec: Long): String {
+            val t = runCatching { java.time.Instant.parse(iso).epochSecond }.getOrNull() ?: return ""
+            val d = (nowSec - t).coerceAtLeast(0)
+            return " · " + when { d < 90 -> "just now"; d < 3600 -> "${d / 60} min ago"; d < 86400 -> "${d / 3600} h ago"; else -> "${d / 86400} d ago" }
+        }
     }
 }
 
@@ -325,6 +380,9 @@ class LaptopRemote(val session: LaptopSession, private val client: LaptopClient)
         val r = client.post(o, "/api/motion", JSONObject().put("action", "zero g").put("nonce", nonce))
         Result(r.optBoolean("ok", false), r.optString("message").ifBlank { r.optString("error") }, null)
     }
+
+    /** Read-only CI status from the laptop (GET /api/ci). Laptops without the CI module answer 404. */
+    fun ci(): LaptopCi = session.call(true) { LaptopParse.ci(client.get(it, "/api/ci")) }
 
     fun proposals(): LaptopProposals = session.call(true) { LaptopParse.proposals(client.get(it, "/api/proposals")) }
 
