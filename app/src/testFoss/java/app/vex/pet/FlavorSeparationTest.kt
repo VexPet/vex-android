@@ -13,7 +13,7 @@ class FlavorSeparationTest {
     @Test fun fossHasNoProprietaryLibraries() {
         assertEquals("foss", Flavor.ID)
         assertEquals("foss", BuildConfig.FLAVOR)
-        assertEquals("app.vex.pet.foss", BuildConfig.APPLICATION_ID)
+        assertEquals("app.vex.pet.foss", BuildConfig.APPLICATION_ID.removeSuffix(".laptoptest"))
         assertTrue(BuildConfig.VERSION_NAME.endsWith("-foss"))
         assertEquals(BillingMode.NONE, BillingMode.of(BuildConfig.BILLING_MODE))
         for (c in listOf("com.google.mlkit.genai.prompt.Generation", "com.android.billingclient.api.BillingClient",

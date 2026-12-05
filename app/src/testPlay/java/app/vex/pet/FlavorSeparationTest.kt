@@ -13,7 +13,7 @@ class FlavorSeparationTest {
     @Test fun playHasNanoAndBillingButMonetisationIsOff() {
         assertEquals("play", Flavor.ID)
         assertEquals("play", BuildConfig.FLAVOR)
-        assertEquals("app.vex.pet", BuildConfig.APPLICATION_ID)
+        assertEquals("app.vex.pet", BuildConfig.APPLICATION_ID.removeSuffix(".laptoptest"))
         assertEquals("off", BuildConfig.BILLING_MODE)
         assertEquals(BillingMode.OFF, BillingMode.of(BuildConfig.BILLING_MODE))
         assertTrue(present("com.google.mlkit.genai.prompt.Generation"))

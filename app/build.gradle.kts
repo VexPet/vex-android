@@ -72,6 +72,15 @@ android {
             signingConfigs.findByName("release")?.let { signingConfig = it }
             vcsInfo.include = false
         }
+        // Side-by-side test APK: sits next to the release app.vex.pet (different id, debug-signed).
+        // Do not use the release keystore. No FileProvider / custom permission to suffix; Keystore aliases are per-app.
+        create("laptoptest") {
+            initWith(getByName("debug"))
+            applicationIdSuffix = ".laptoptest"
+            versionNameSuffix = "-laptoptest"
+            isDebuggable = true
+            matchingFallbacks += "debug"
+        }
     }
 
     compileOptions {
