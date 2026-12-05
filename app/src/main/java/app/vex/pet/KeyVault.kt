@@ -80,6 +80,19 @@ class KeyVault(context: Context) {
         override fun apiKey() = getApiKey()
     }
 
+    // ---- Laptop Vex pairing code (Keystore-wrapped; never logged, never in backups or chat) ----
+    fun hasLaptopToken() = prefs.contains("lt")
+
+    fun setLaptopToken(token: String) {
+        val bytes = token.toByteArray()
+        val s = try { wrap(bytes) } finally { bytes.fill(0) }
+        prefs.edit().putString("lt", s).apply()
+    }
+
+    fun getLaptopToken(): String? = unwrap(prefs.getString("lt", null))?.let { b -> String(b).also { b.fill(0) }.takeIf { it.isNotBlank() } }
+
+    fun clearLaptopToken() { prefs.edit().remove("lt").apply() }
+
     var lastBackupAt: Long
         get() = prefs.getLong("last_backup", 0L)
         set(v) { prefs.edit().putLong("last_backup", v).apply() }

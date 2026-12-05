@@ -218,8 +218,10 @@ class MainActivity : Activity() {
 
         // tabs
         val tabRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        listOf("CHAT", "PLAN", "NOTES", "IDEAS", "MORE").forEachIndexed { i, l ->
-            val b = wire(l) { selectTab(i) }.apply { textSize = 11f; minHeight = dp(36); minimumHeight = dp(36) }
+        listOf("CHAT", "PLAN", "NOTES", "IDEAS", "MORE", "LAPTOP").forEachIndexed { i, l ->
+            // LAPTOP opens the remote for the Vex on the laptop (a separate pet), not a pane of this one.
+            val onTap = if (i == 5) ({ startActivity(Intent(this, LaptopActivity::class.java)) }) else ({ selectTab(i) })
+            val b = wire(l) { onTap() }.apply { textSize = if (compact) 9f else 10f; minHeight = dp(36); minimumHeight = dp(36); setPadding(dp(2), 0, dp(2), 0) }
             tabs += b; tabRow.addView(b, lp(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         }
         root.addView(tabRow)
@@ -283,6 +285,7 @@ class MainActivity : Activity() {
         col.addView(wire("ONLINE BRAIN") { showOnlineDialog() }, lp())
         col.addView(wire("MORNING CHECK-IN") { checkinDialog() }, lp())
         col.addView(wire("EXACT REMINDERS") { exactReminders() }, lp())
+        col.addView(wire("LAPTOP VEX") { startActivity(Intent(this, LaptopActivity::class.java)) }, lp())
         col.addView(wire("PACKS") { startActivity(Intent(this, PacksActivity::class.java)) }, lp())
         col.addView(wire("MEMORY") { startActivity(Intent(this, MemoryActivity::class.java)) }, lp())
         col.addView(wire(if (Flavor.ID == "foss") "SUPPORT VEX" else "VEX PRO") { if (Flavor.ID == "foss") supportDialog() else proDialog() }, lp())

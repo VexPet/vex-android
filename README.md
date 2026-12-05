@@ -47,7 +47,7 @@ SDK: /workspace/android-sdk (local.properties). JDK 21. AGP 9.5.3, Kotlin plugin
 - Reproducible builds: no VCS info or dependency metadata in the APK, deterministic packs. F-Droid: see SUBMIT-TO-FDROID.md and `fdroid/app.vex.pet.foss.yml`.
 
 ## v1.4.0
-- Smarter brain: richer system prompt, last 16 chat turns, relevant long-term memories in context. Utility requests (reminders, timers, maths, conversions) are rewritten on-device first; the online brain is only asked when that fails.
+- Smarter brain: richer system prompt, last 16 chat messages, relevant long-term memories in context. Utility requests (reminders, timers, maths, conversions) are rewritten on-device first; the online brain is only asked when that fails.
 - `MemoryStore`: facts ("remember that …") and extractive chat summaries, TF-IDF retrieval, MEMORY screen, included in backups, never logged.
 - Battery: overlay ticker pauses while hidden or the screen is off (15 s wake), 6 fps in system battery saver; stale reminder alarms are cancelled. Online replies are cached briefly.
 - VEX CORE card in MORE shows real counts and last response time.
@@ -61,3 +61,15 @@ Public repo (planned): `https://github.com/VexPet/vex-android`. The GitHub accou
 
 ## Licence
 GPL-3.0-or-later (LICENSE). The `play` flavor links Google's proprietary Play Billing and ML Kit libraries under the section 7 additional permission in LICENSE-EXCEPTION.md (draft). Sprites and art are GPL-3.0-or-later too. The sample packs carry their own licences.
+
+## Laptop tab (branch `laptop-tab`, unreleased)
+A remote for the **laptop** Vex (the Windows desktop pet), clearly separate from the phone Vex. Opened from the LAPTOP tab or MORE → LAPTOP VEX.
+- `LaptopLink.kt`: `PairLink` parser, `LaptopHosts` allowlist, `LaptopClient` (requests), `LaptopSession` (failover), `LaptopRemote` (API), all unit-tested in `LaptopTest.kt` with a fake transport.
+- `LaptopActivity.kt`: status, FEED / TOUCH / ZERO-G, chat, proposals (APPROVE asks for confirmation first, DENY is direct). `PairActivity` handles the deep link.
+- **Pairing**: `vexpet://pair?h=<host[:port]>[&a=<backup host[:port]>]#<code>`, shown as a QR in the laptop's Phone link window and read with the system camera or Google Lens, so the app needs no CAMERA permission. Vex always asks before saving and lists the hosts. `PairActivity` is excluded from recents and history, so the link isn't kept. The link is short enough for the laptop's version-6 QR (≤ 134 bytes).
+- **Secrets**: the code is Keystore-wrapped in `KeyVault` (`lt`). Origins are stored in `laptop.xml` prefs. Both are excluded from backups and device transfer. The code is sent **only** as the `X-Vex-Token` header: never in a URL, body, log, backup or chat, and `PairInfo.toString()` masks it. Redirects are not followed and no cookie store is installed.
+- **Allowlist**: HTTPS only, and only the two paired hosts. Hosts must be `*.ts.net`, ngrok (`*.ngrok-free.dev` and similar) or `*.trycloudflare.com`. IPs and LAN addresses are refused, and only five API paths can be called.
+- **Failover and polling**: Tailscale first, then the backup. Polls every 3 s on Tailscale and 30 s on a tunnel, and stops while the screen is in the background. When on the backup, Tailscale is retried every 2 min. Chat, care actions and approvals only move to the backup when the first try never reached the laptop (connection refused, DNS failure, TLS handshake failure or connect timeout), so they aren't sent twice.
+- **401/403**: polling stops and Vex asks you to scan the laptop QR again.
+- **No cleartext**: `network_security_config.xml` turns cleartext off everywhere and trusts only system CAs. Tailscale serves Vex over HTTPS on 443 (`tailscale serve`), so no `*.ts.net` HTTP exception is needed. If a laptop only has Tailscale HTTP, pairing refuses it until HTTPS is turned on.
+- **F-Droid**: there are no new dependencies or permissions. INTERNET was already declared, and the laptop link only contacts the user's own hosts.
