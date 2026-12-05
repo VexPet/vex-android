@@ -10,5 +10,6 @@
     <device-transfer>
         <exclude domain="sharedpref" path="vault.xml" />
         <exclude domain="sharedpref" path="laptop.xml" />
+        <exclude domain="sharedpref" path="laptop_link.xml" />
     </device-transfer>
 </data-extraction-rules>

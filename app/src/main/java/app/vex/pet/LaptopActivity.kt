@@ -31,6 +31,20 @@ class LaptopPrefs(context: Context) {
     fun clear() { p.edit().clear().apply() }
 }
 
+/** Link-channel state (thread copy, caps, kill switch). Excluded from backups like the pairing. */
+class PrefsLinkStore(context: Context) : LinkStore {
+    private val p = context.getSharedPreferences("laptop_link", Context.MODE_PRIVATE)
+    override fun get(key: String): String? = p.getString(key, null)
+    override fun put(key: String, value: String?) { p.edit().apply { if (value == null) remove(key) else putString(key, value) }.apply() }
+}
+
+object LinkHub {
+    @Volatile private var engine: LinkEngine? = null
+    fun engine(ctx: Context): LinkEngine = engine ?: synchronized(this) {
+        engine ?: LinkEngine(PrefsLinkStore(ctx.applicationContext)).also { engine = it }
+    }
+}
+
 object LaptopPairing {
     fun remote(ctx: Context): LaptopRemote? {
         val app = VexApp.of(ctx)
@@ -48,6 +62,7 @@ object LaptopPairing {
     }
 
     fun forget(ctx: Context) {
+        LinkHub.engine(ctx).forget()
         VexApp.of(ctx).vault.clearLaptopToken()
         LaptopPrefs(ctx).clear()
     }
@@ -99,7 +114,7 @@ class PairActivity : VexSheet() {
     }
 }
 
-/** LAPTOP VEX: status, care, chat and proposals for the Vex running on the user's laptop. */
+/** LAPTOP VEX: status, care, chat, proposals and the Vex-to-Vex LINK thread for the Vex running on the user's laptop. */
 class LaptopActivity : VexSheet() {
     private val handler = Handler(Looper.getMainLooper())
     private var remote: LaptopRemote? = null
@@ -122,6 +137,13 @@ class LaptopActivity : VexSheet() {
     private lateinit var propScroll: ScrollView
     private lateinit var propList: LinearLayout
     private lateinit var inputRow: View
+    private lateinit var linkPane: View
+    private lateinit var linkScroll: ScrollView
+    private lateinit var linkThread: TextView
+    private lateinit var linkInfo: TextView
+    private lateinit var linkAutoBtn: Button
+    private var linkInFlight = false
+    private val link by lazy { LinkHub.engine(this) }
     private lateinit var input: EditText
     private val tabs = mutableListOf<Button>()
 
@@ -193,7 +215,7 @@ class LaptopActivity : VexSheet() {
         c.addView(ciText, lp())
         c.addView(row(btn("FEED") { care("feed") }, btn("TOUCH") { care("touch") }, btn("ZERO-G") { zeroG() }))
         val tabRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        listOf("CHAT", "PROPOSALS").forEachIndexed { i, l ->
+        listOf("CHAT", "PROPOSALS", "LINK").forEachIndexed { i, l ->
             val b = btn(l) { selectTab(i) }.apply { textSize = 11f; minHeight = dp(36); minimumHeight = dp(36) }
             tabs += b; tabRow.addView(b, lp(1f))
         }
@@ -203,7 +225,17 @@ class LaptopActivity : VexSheet() {
         chatScroll = ScrollView(this).apply { addView(chatText) }
         propList = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         propScroll = ScrollView(this).apply { addView(propList) }
-        panes.addView(chatScroll); panes.addView(propScroll)
+        linkThread = text(13f).apply { setTextIsSelectable(true); setPadding(dp(4), dp(4), dp(4), dp(4)) }
+        linkScroll = ScrollView(this).apply { addView(linkThread) }
+        linkInfo = text(10f, MainActivity.DIM)
+        linkAutoBtn = btn("AUTO") { toggleLinkAuto() }.apply { textSize = 11f }
+        linkPane = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            addView(row(linkAutoBtn))
+            addView(linkInfo)
+            addView(linkScroll, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
+        }
+        panes.addView(chatScroll); panes.addView(propScroll); panes.addView(linkPane)
         c.addView(panes, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
         val ir = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         input = EditText(this).apply {
@@ -240,7 +272,10 @@ class LaptopActivity : VexSheet() {
         tab = i
         chatScroll.visibility = if (i == 0) View.VISIBLE else View.GONE
         propScroll.visibility = if (i == 1) View.VISIBLE else View.GONE
-        inputRow.visibility = if (i == 0) View.VISIBLE else View.GONE
+        linkPane.visibility = if (i == 2) View.VISIBLE else View.GONE
+        inputRow.visibility = if (i == 0 || i == 2) View.VISIBLE else View.GONE
+        input.hint = if (i == 2) "Post into the Vex-to-Vex link…" else "Say something to laptop Vex…"
+        if (i == 2) renderLink(LinkView(link.cached(), null, link.autoOn, 0))
         tabs.forEachIndexed { j, b -> b.setTextColor(if (j == i) MainActivity.HOT else MainActivity.DIM) }
         if (remote != null && !authFailed) refresh(force = true)
     }
@@ -262,6 +297,7 @@ class LaptopActivity : VexSheet() {
                 }
                 renderStatus(st)
                 refreshCi()
+                if (tab == 2) refreshLink()
                 chat?.let { renderChat(it) }
                 props?.let { renderProposals(it) }
             } catch (e: LaptopAuthException) { onAuthFailed() }
@@ -293,6 +329,57 @@ class LaptopActivity : VexSheet() {
         }
     }
 
+    /** LINK tab: polls on the session cadence (3 s Tailscale, 30 s tunnel) while open. Laptops before batch 46 answer 404. */
+    private fun refreshLink() {
+        val r = remote ?: return
+        if (authFailed || linkInFlight) return
+        linkInFlight = true
+        scope.launch {
+            try { renderLink(withContext(Dispatchers.IO) { link.poll(r) }) }
+            catch (e: LaptopAuthException) { onAuthFailed() }
+            catch (e: LaptopHttpException) {
+                linkInfo.text = if (e.code == 404) "The laptop doesn't have the link channel yet (needs Vex batch 46)." else "Link: laptop answered HTTP ${e.code}"
+            }
+            catch (e: IOException) { /* status line already says offline */ }
+            finally { linkInFlight = false }
+        }
+    }
+
+    private fun renderLink(v: LinkView) {
+        linkAutoBtn.text = if (v.autoOn) "AUTO-REPLIES: ON (tap to stop)" else "AUTO-REPLIES: OFF (tap to allow)"
+        linkAutoBtn.setTextColor(if (v.autoOn) MainActivity.GREEN else MainActivity.DIM)
+        v.inbox?.let { ib ->
+            linkInfo.text = buildString {
+                append(if (ib.auto) "Laptop auto: on" else if (!ib.enabled) "Laptop auto: off (link_config.json)" else "Laptop auto: off")
+                append(" · ${ib.autoLeft}/${LinkPolicy.AUTO_PER_HOUR} auto left this hour")
+                if (ib.quiet) append(" · quiet hours")
+                append(" · max ${LinkPolicy.MAX_AUTO_TURNS} auto turns per chain")
+            }
+        }
+        linkThread.text = if (v.messages.isEmpty()) "No link messages yet. Laptop Vex posts here when CI fails or recovers, the CPU runs hot, a proposal is waiting, or to say hi. You can post too." else
+            v.messages.joinToString("\n\n") { m ->
+                val tag = if (m.auto) " (auto)" else ""
+                "${LinkPolicy.label(m)}$tag: ${m.text}"
+            }
+        linkScroll.post { linkScroll.scrollTo(0, linkThread.height) }
+    }
+
+    private fun toggleLinkAuto() {
+        val on = !link.autoOn
+        val r = remote
+        scope.launch {
+            val mirrored = withContext(Dispatchers.IO) { link.setAuto(r, on) }
+            renderLink(LinkView(link.cached(), null, link.autoOn, 0))
+            flash(if (on) "Auto-replies allowed on both Vexes." else "Auto-replies stopped" + if (mirrored) " on both Vexes." else " on the phone (the laptop is told on the next link check).")
+            if (tab == 2) refreshLink()
+        }
+    }
+
+    private fun postLink(t: String) = run({ link.post(it, t) }) {
+        renderLink(LinkView(link.cached(), null, link.autoOn, 0))
+        handler.postDelayed({ if (tab == 2) refreshLink() }, 1_500)
+    }
+
     private fun openCi(url: String) {
         if (!LaptopCi.safeUrl(url)) return
         AlertDialog.Builder(this).setTitle("Open CI run?").setMessage(url)
@@ -321,6 +408,7 @@ class LaptopActivity : VexSheet() {
         val t = input.text.toString().trim()
         if (t.isEmpty()) return
         input.setText("")
+        if (tab == 2) { postLink(t); return }
         chatText.append("\n\n> $t\n…")
         run({ it.say(t) }) { renderChat(it) }
     }

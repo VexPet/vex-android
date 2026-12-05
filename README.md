@@ -46,6 +46,11 @@ SDK: /workspace/android-sdk (local.properties). JDK 21. AGP 9.5.3, Kotlin plugin
 - Tests: `PackTest.kt`, `MonetiseTest.kt`, and `src/testPlay|testFoss/FlavorSeparationTest.kt`.
 - Reproducible builds: no VCS info or dependency metadata in the APK, deterministic packs. F-Droid: see SUBMIT-TO-FDROID.md and `fdroid/app.vex.pet.foss.yml`.
 
+## v1.5.0
+- Laptop tab merged into the main app (see "Laptop tab" below), phone-chat bridge to laptop Vex, CI card, Necrotic pack.
+- **LINK channel** (needs laptop Vex batch 46): a shared thread between phone Vex, laptop Vex and you. See "Link channel" below.
+- Upgrade note: the release app keeps its data when installed over 1.4.0 (same signing key, higher versionCode). Pair it once with the laptop's VEX APP QR; the pairing in the side-by-side laptoptest APK is separate.
+
 ## v1.4.0
 - Smarter brain: richer system prompt, last 16 chat messages, relevant long-term memories in context. Utility requests (reminders, timers, maths, conversions) are rewritten on-device first; the online brain is only asked when that fails.
 - `MemoryStore`: facts ("remember that …") and extractive chat summaries, TF-IDF retrieval, MEMORY screen, included in backups, never logged.
@@ -63,16 +68,26 @@ Public repo (planned): `https://github.com/VexPet/vex-android`. The GitHub accou
 ## Licence
 GPL-3.0-or-later (LICENSE). The `play` flavor links Google's proprietary Play Billing and ML Kit libraries under the section 7 additional permission in LICENSE-EXCEPTION.md (draft). Sprites and art are GPL-3.0-or-later too. The sample packs carry their own licences.
 
-## Laptop tab (branch `laptop-tab`, unreleased)
+## Laptop tab (released in 1.5.0)
 A remote for the **laptop** Vex (the Windows desktop pet), clearly separate from the phone Vex. Opened from the LAPTOP tab or MORE → LAPTOP VEX.
 - `LaptopLink.kt`: `PairLink` parser, `LaptopHosts` allowlist, `LaptopClient` (requests), `LaptopSession` (failover), `LaptopRemote` (API), all unit-tested in `LaptopTest.kt` with a fake transport.
 - `LaptopActivity.kt`: status, FEED / TOUCH / ZERO-G, chat, proposals (APPROVE asks for confirmation first, DENY is direct). `PairActivity` handles the deep link.
 - **Pairing**: `vexpet://pair?h=<host[:port]>[&a=<backup host[:port]>]#<code>`, shown as a QR in the laptop's Phone link window and read with the system camera or Google Lens, so the app needs no CAMERA permission. Vex always asks before saving and lists the hosts. `PairActivity` is excluded from recents and history, so the link isn't kept. The link is short enough for the laptop's version-6 QR (≤ 134 bytes).
 - **Secrets**: the code is Keystore-wrapped in `KeyVault` (`lt`). Origins are stored in `laptop.xml` prefs. Both are excluded from backups and device transfer. The code is sent **only** as the `X-Vex-Token` header: never in a URL, body, log, backup or chat, and `PairInfo.toString()` masks it. Redirects are not followed and no cookie store is installed.
-- **Allowlist**: HTTPS only, and only the two paired hosts. Hosts must be `*.ts.net`, ngrok (`*.ngrok-free.dev` and similar) or `*.trycloudflare.com`. IPs and LAN addresses are refused, and only six API paths can be called.
+- **Allowlist**: HTTPS only, and only the two paired hosts. Hosts must be `*.ts.net`, ngrok (`*.ngrok-free.dev` and similar) or `*.trycloudflare.com`. IPs and LAN addresses are refused, and only nine API paths can be called (`/api/status`, `/api/chat`, `/api/action`, `/api/motion`, `/api/proposals`, `/api/ci`, `/api/link/inbox`, `/api/link/send`, `/api/link/auto`). Query strings are limited to one numeric parameter.
 - **Failover and polling**: Tailscale first, then the backup. Polls every 3 s on Tailscale and 30 s on a tunnel, and stops while the screen is in the background. When on the backup, Tailscale is retried every 2 min. Chat, care actions and approvals only move to the backup when the first try never reached the laptop (connection refused, DNS failure, TLS handshake failure or connect timeout), so they aren't sent twice.
 - **CI card** (read-only): the laptop's `GET /api/ci` returns the latest GitHub Actions / GitLab pipeline runs; the Laptop tab shows a one-card summary, refreshed at most every 60 s (Tailscale) or 120 s (tunnel). Tapping it asks before opening a github.com / gitlab.com run. A laptop without the CI module answers 404 and the card says so.
 - **401/403**: polling stops and Vex asks you to scan the laptop QR again.
 - **No cleartext**: `network_security_config.xml` turns cleartext off everywhere and trusts only system CAs. Tailscale serves Vex over HTTPS on 443 (`tailscale serve`), so no `*.ts.net` HTTP exception is needed. If a laptop only has Tailscale HTTP, pairing refuses it until HTTPS is turned on.
 - **F-Droid**: there are no new dependencies or permissions. INTERNET was already declared, and the laptop link only contacts the user's own hosts.
 - **Side-by-side test APK**: build type `laptoptest` (`./gradlew :app:assemblePlayLaptoptest`) is debug-signed as `app.vex.pet.laptoptest`, labelled "Vex Laptop Test", so it can be installed next to the release `app.vex.pet` without replacing it. The `vexpet://pair` filter stays on this package; the current release app does not declare it. There are no ContentProviders or FileProviders to clash.
+
+## Link channel (Vex-to-Vex)
+Laptop Vex and phone Vex share one thread, shown in LAPTOP → LINK. You can post into it as yourself.
+- Laptop endpoints (batch 46, same `X-Vex-Token` auth): `GET /api/link/inbox?since=<id>`, `POST /api/link/send`, `POST /api/link/auto`. The thread log lives on the laptop (`link_thread.json`, last 300 messages); the phone keeps a copy of the last 120 in `laptop_link.xml` prefs (excluded from backups and device transfer).
+- Laptop Vex starts messages itself: CI failed / recovered, CPU above 90% for 3 minutes, new proposals waiting, one hello a day after 09:00. It replies to the phone and to you using its local model (qwen via Ollama, pinned, never a cloud model) or its offline brain. No Groq, no retries.
+- Phone Vex auto-replies at most once, only to a laptop-initiated message, with a fixed offline line (no model call).
+- Loop and cost safety, enforced on both sides: at most 2 automatic turns per chain (a human message resets it), at most 6 automatic messages an hour per side, per-event cooldowns, optional laptop quiet hours (`link_config.json` `"quiet_hours": [22, 7]`).
+- Kill switch: **AUTO-REPLIES** in the LINK tab (stored on the phone first, mirrored to the laptop on the next check), or `"enabled": false` in the laptop's `link_config.json`.
+- Polling: the LINK tab follows the Laptop tab cadence (3 s Tailscale, 30 s tunnel); the main screen checks every 60 s (Tailscale) or 5 min (tunnel) and drops laptop-initiated messages into the chat. Nothing polls while the app is in the background.
+- Tests: `LinkChannelTest.kt` (phone) and `test_batch46.py` (laptop).

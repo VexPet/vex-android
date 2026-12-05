@@ -59,6 +59,26 @@ class MainActivity : Activity() {
     private lateinit var sprites: Sprites
     private lateinit var voice: VoiceController
     private val handler = Handler(Looper.getMainLooper())
+    private var linkBusy = false
+
+    /** Vex-to-Vex link while the main screen is open: slow cadence (1 min Tailscale, 5 min tunnel). Never while paused. */
+    private val linkTick = object : Runnable {
+        override fun run() {
+            val r = LaptopPairing.remote(this@MainActivity)
+            if (r == null) return // not paired: stop until next resume
+            handler.postDelayed(this, LinkPolicy.backgroundMs(r.session.active))
+            if (linkBusy) return
+            linkBusy = true
+            scope.launch {
+                try {
+                    val v = withContext(Dispatchers.IO) { LinkHub.engine(this@MainActivity).poll(r) }
+                    v.fresh.filter { it.from == "laptop" && it.kind in LinkPolicy.EVENT_KINDS }.takeLast(2)
+                        .forEach { say("Laptop Vex (link): ${it.text.take(200)}") }
+                } catch (_: Exception) { /* offline, unpaired or an older laptop: stay quiet */ }
+                finally { linkBusy = false }
+            }
+        }
+    }
 
     private lateinit var spriteView: ImageView
     private lateinit var title: TextView
@@ -133,6 +153,7 @@ class MainActivity : Activity() {
         runCatching { Alarms.sync(this) }
         if (app.monetiser.gating) scope.launch { app.monetiser.refresh() }
         handler.post(animTick)
+        handler.removeCallbacks(linkTick); handler.postDelayed(linkTick, 8_000)
         scope.launch {
             val st = app.nano.refresh()
             if (st == DeviceState.DOWNLOADABLE && !getPreferences(MODE_PRIVATE).getBoolean("nano_dl_asked", false)) {
@@ -150,6 +171,7 @@ class MainActivity : Activity() {
         super.onPause()
         OverlayService.appInFront = false
         handler.removeCallbacks(animTick)
+        handler.removeCallbacks(linkTick)
         voice.cancel()
         store.save()
     }

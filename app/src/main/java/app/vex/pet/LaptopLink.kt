@@ -144,7 +144,9 @@ class LaptopClient(
     private val readMs: Int = 15_000,
 ) {
     companion object {
-        val PATHS = setOf("/api/status", "/api/chat", "/api/action", "/api/motion", "/api/proposals", "/api/ci")
+        val PATHS = setOf("/api/status", "/api/chat", "/api/action", "/api/motion", "/api/proposals", "/api/ci",
+            "/api/link/inbox", "/api/link/send", "/api/link/auto")
+        private val QUERY_RE = Regex("^[a-z_]{1,16}=[0-9]{1,18}$")
         const val HEADER = "X-Vex-Token"
     }
 
@@ -166,6 +168,12 @@ class LaptopClient(
 
     fun get(origin: String, path: String): JSONObject =
         handle(transport.get(url(origin, path), headers(origin, false), connectMs, readMs))
+
+    /** GET with one numeric query parameter only (e.g. "since=12"). Anything else is refused. */
+    fun get(origin: String, path: String, query: String): JSONObject {
+        if (!QUERY_RE.matches(query)) throw LaptopBlockedException("Bad laptop query.")
+        return handle(transport.get(url(origin, path) + "?" + query, headers(origin, false), connectMs, readMs))
+    }
 
     fun post(origin: String, path: String, body: JSONObject, readMs: Int = this.readMs): JSONObject =
         handle(transport.post(url(origin, path), headers(origin, true), body.toString(), connectMs, readMs))
@@ -461,6 +469,19 @@ class LaptopRemote(val session: LaptopSession, private val client: LaptopClient)
         Result(r.optBoolean("ok", false), r.optString("message").ifBlank { r.optString("error") }, null)
     }
 
+    /** Link channel (laptop batch 46). Older laptops answer 404. Polls are idempotent; posts never retry on 429. */
+    fun linkInbox(since: Long): LinkInbox = session.call(true) { LinkParse.inbox(client.get(it, "/api/link/inbox", "since=${since.coerceAtLeast(0)}")) }
+
+    fun linkSend(text: String, auto: Boolean, replyTo: Long? = null): LinkMsg? {
+        val t = LinkPolicy.clean(text)
+        require(t.isNotEmpty()) { "empty message" }
+        val body = JSONObject().put("text", t).put("from", if (auto) "phone" else "quentin").put("auto", auto)
+        if (replyTo != null) body.put("reply_to", replyTo)
+        return session.call(false) { o -> client.post(o, "/api/link/send", body).optJSONObject("message")?.let { LinkParse.msg(it) } }
+    }
+
+    fun linkAuto(on: Boolean): Boolean = session.call(false) { o -> client.post(o, "/api/link/auto", JSONObject().put("on", on)).optBoolean("auto", on) }
+
     /** Read-only CI status from the laptop (GET /api/ci). Laptops without the CI module answer 404. */
     fun ci(): LaptopCi = session.call(true) { LaptopParse.ci(client.get(it, "/api/ci")) }
 
@@ -474,5 +495,165 @@ class LaptopRemote(val session: LaptopSession, private val client: LaptopClient)
         val body = JSONObject().put("action", if (approve) "approve" else "deny").put("id", id).put("nonce", list.nonce)
         val r = client.post(o, "/api/proposals", body)
         Result(r.optBoolean("ok", false), r.optString("message").ifBlank { r.optString("error") }.take(300), null) to LaptopParse.proposals(r)
+    }
+}
+
+// ---------------- Link channel: phone Vex <-> laptop Vex (laptop batch 46) ----------------
+
+data class LinkMsg(
+    val id: Long, val at: Double, val from: String, val text: String,
+    val auto: Boolean, val turns: Int, val kind: String, val replyTo: Long?,
+) {
+    fun toJson(): JSONObject = JSONObject().put("id", id).put("at", at).put("from", from).put("text", text)
+        .put("auto", auto).put("turns", turns).put("kind", kind).apply { if (replyTo != null) put("reply_to", replyTo) }
+}
+
+data class LinkInbox(
+    val messages: List<LinkMsg>, val lastId: Long, val enabled: Boolean, val auto: Boolean,
+    val remoteAuto: Boolean, val autoLeft: Int, val quiet: Boolean,
+)
+
+object LinkParse {
+    private val FROM = setOf("phone", "laptop", "quentin")
+    fun msg(o: JSONObject): LinkMsg? {
+        val id = o.optLong("id", -1L); val from = o.optString("from")
+        val text = o.optString("text").trim()
+        if (id <= 0 || from !in FROM || text.isEmpty()) return null
+        return LinkMsg(id, o.optDouble("at", 0.0), from, text.take(LinkPolicy.MAX_TEXT), o.optBoolean("auto", false),
+            o.optInt("turns", 0).coerceIn(0, 9), o.optString("kind", "chat").take(20),
+            if (o.has("reply_to") && !o.isNull("reply_to")) o.optLong("reply_to") else null)
+    }
+    fun inbox(o: JSONObject): LinkInbox {
+        val a = o.optJSONArray("messages") ?: JSONArray()
+        val msgs = (0 until minOf(a.length(), 100)).mapNotNull { a.optJSONObject(it)?.let { m -> msg(m) } }
+        return LinkInbox(msgs, o.optLong("last_id", msgs.maxOfOrNull { it.id } ?: 0L), o.optBoolean("enabled", true),
+            o.optBoolean("auto", true), o.optBoolean("remote_auto", true), o.optInt("auto_left", 0), o.optBoolean("quiet", false))
+    }
+}
+
+/**
+ * Loop and cost safety for the phone side. The laptop enforces the same caps, so a buggy phone can't run up a bill.
+ *  - Phone Vex auto-replies at most once, only to a laptop-initiated message (CI, CPU, proposals, hello), and only
+ *    while that chain has used fewer than MAX_AUTO_TURNS automatic turns.
+ *  - At most AUTO_PER_HOUR automatic phone messages an hour.
+ *  - Replies are fixed offline lines: no model call, no network beyond the one post.
+ */
+object LinkPolicy {
+    const val MAX_AUTO_TURNS = 2
+    const val AUTO_PER_HOUR = 6
+    const val HOUR_MS = 3_600_000L
+    const val MAX_TEXT = 600
+    const val BG_TAILSCALE_MS = 60_000L
+    const val BG_TUNNEL_MS = 300_000L
+    val EVENT_KINDS = setOf("greeting", "ci_failed", "ci_recovered", "cpu_hot", "proposals")
+
+    fun clean(t: String): String = t.replace(Regex("[\\u0000-\\u0008\\u000B-\\u001F\\u007F]"), " ").trim().take(MAX_TEXT)
+
+    fun recent(times: List<Long>, now: Long): Int = times.count { now - it in 0 until HOUR_MS }
+
+    fun shouldAutoReply(m: LinkMsg, enabled: Boolean, sent: List<Long>, replied: Set<Long>, now: Long): Boolean =
+        enabled && m.from == "laptop" && m.auto && m.kind in EVENT_KINDS && m.turns < MAX_AUTO_TURNS &&
+            m.id !in replied && recent(sent, now) < AUTO_PER_HOUR
+
+    fun replyText(m: LinkMsg): String = when (m.kind) {
+        "ci_failed" -> "Got it. I'll flag the failed build to Quentin."
+        "ci_recovered" -> "Nice, green again. I'll let Quentin know."
+        "cpu_hot" -> "Thanks for the heads-up. I'll tell Quentin the laptop is running hot."
+        "proposals" -> "Noted. I'll remind Quentin there's a proposal waiting for him."
+        else -> "Hey laptop me. All good on the phone."
+    }
+
+    /** Poll cadence: the LINK view uses the session cadence (3 s Tailscale, 30 s tunnel); the main screen polls slower. */
+    fun backgroundMs(origin: String?): Long =
+        if (origin != null && LaptopHosts.kindOf(origin) == OriginKind.TAILSCALE) BG_TAILSCALE_MS else BG_TUNNEL_MS
+
+    fun label(m: LinkMsg): String = when (m.from) { "laptop" -> "Laptop Vex"; "phone" -> "Phone Vex"; else -> "You" }
+}
+
+/** Tiny key-value store so the link engine stays testable without Android. */
+interface LinkStore {
+    fun get(key: String): String?
+    fun put(key: String, value: String?)
+}
+
+data class LinkView(val messages: List<LinkMsg>, val inbox: LinkInbox?, val autoOn: Boolean, val autoSent: Int, val fresh: List<LinkMsg> = emptyList())
+
+/**
+ * Keeps the local copy of the thread, polls the laptop inbox and sends the phone's one-off auto replies.
+ * Every failure is final for that message (marked handled, never retried), so a 429 or an offline laptop
+ * can never turn into a retry loop.
+ */
+class LinkEngine(private val store: LinkStore, private val clock: () -> Long = System::currentTimeMillis) {
+    companion object { const val KEEP = 120; const val KEEP_REPLIED = 60 }
+    private val lock = Any()
+
+    var autoOn: Boolean
+        get() = store.get("auto") != "0"
+        set(v) { store.put("auto", if (v) "1" else "0") }
+
+    fun lastSeen(): Long = store.get("last")?.toLongOrNull() ?: 0L
+    fun sentTimes(): List<Long> = store.get("sent").orEmpty().split(',').mapNotNull { it.toLongOrNull() }
+    fun replied(): Set<Long> = store.get("replied").orEmpty().split(',').mapNotNull { it.toLongOrNull() }.toSet()
+
+    fun cached(): List<LinkMsg> = runCatching {
+        val a = JSONArray(store.get("thread") ?: "[]")
+        (0 until a.length()).mapNotNull { a.optJSONObject(it)?.let { o -> LinkParse.msg(o) } }
+    }.getOrDefault(emptyList())
+
+    private fun saveThread(list: List<LinkMsg>) {
+        val a = JSONArray(); list.takeLast(KEEP).forEach { a.put(it.toJson()) }
+        store.put("thread", a.toString())
+    }
+
+    private fun merge(add: List<LinkMsg>): List<LinkMsg> {
+        val byId = LinkedHashMap<Long, LinkMsg>()
+        (cached() + add).sortedBy { it.id }.forEach { byId[it.id] = it }
+        val out = byId.values.toList().takeLast(KEEP)
+        saveThread(out)
+        return out
+    }
+
+    fun forget() { listOf("thread", "last", "sent", "replied", "synced").forEach { store.put(it, null) } }
+
+    /** One poll: fetch new messages, auto-reply where policy allows, return the thread. Blocking; call off the UI thread. */
+    fun poll(remote: LaptopRemote): LinkView = synchronized(lock) {
+        val since = lastSeen()
+        val firstSync = store.get("synced") != "1"
+        val inbox = remote.linkInbox(since)
+        // The laptop's thread restarted (fresh log): resync from scratch.
+        if (inbox.lastId < since) { forget(); return@synchronized poll(remote) }
+        var thread = merge(inbox.messages)
+        store.put("last", inbox.lastId.toString())
+        store.put("synced", "1")
+        // Keep the laptop's copy of the phone kill switch in step (covers a toggle made while the laptop was offline).
+        if (inbox.remoteAuto != autoOn) runCatching { remote.linkAuto(autoOn) }
+        var sentNow = 0
+        if (!firstSync) { // never auto-reply to history on the very first sync
+            for (m in inbox.messages) {
+                val now = clock()
+                val sent = sentTimes()
+                if (!LinkPolicy.shouldAutoReply(m, autoOn && inbox.remoteAuto, sent, replied(), now)) continue
+                markReplied(m.id)
+                store.put("sent", (sent.filter { now - it < LinkPolicy.HOUR_MS } + now).joinToString(","))
+                val mine = runCatching { remote.linkSend(LinkPolicy.replyText(m), auto = true, replyTo = m.id) }.getOrNull()
+                if (mine != null) { thread = merge(listOf(mine)); sentNow++ }
+            }
+        }
+        LinkView(thread, inbox, autoOn, sentNow, if (!firstSync) inbox.messages else emptyList())
+    }
+
+    private fun markReplied(id: Long) {
+        store.put("replied", (replied().toList().sorted() + id).takeLast(KEEP_REPLIED).joinToString(","))
+    }
+
+    /** Quentin posts into the channel. Not automatic, so it never counts against the auto caps. */
+    fun post(remote: LaptopRemote, text: String): LinkMsg? = synchronized(lock) {
+        remote.linkSend(text, auto = false)?.also { merge(listOf(it)) }
+    }
+
+    /** Kill switch: stored locally first (so the phone stops even if the laptop is offline), then mirrored to the laptop. */
+    fun setAuto(remote: LaptopRemote?, on: Boolean): Boolean {
+        autoOn = on
+        return remote?.let { r -> runCatching { r.linkAuto(on); true }.getOrDefault(false) } ?: false
     }
 }

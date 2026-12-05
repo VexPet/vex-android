@@ -1,0 +1,5 @@
+1.5.0
+• LAPTOP tab: a remote for the Vex on your Windows laptop. Pair by scanning its Phone link QR; status, FEED / TOUCH / ZERO-G, chat, proposals and a read-only CI card.
+• Talk to laptop Vex from the phone chat: "laptop: …", plus quick laptop status and CPU/RAM checks.
+• LINK: an open channel between phone Vex and laptop Vex. Laptop Vex posts when CI fails or recovers, the CPU runs hot, a proposal is waiting, or to say hi; you can post too. Auto-replies are capped (2 automatic turns per chain, 6 an hour per side) and one tap stops them on both Vexes.
+• Necrotic skin pack, memory document import improvements.
