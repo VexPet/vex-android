@@ -44,10 +44,20 @@ class VexApp : Application() {
         memories = MemoryStore(filesDir)
         core = CoreStats(java.io.File(filesDir, "core-stats.json"))
         val assistant = Assistant(planner, rates, reminderHint = { reminderHint() })
+        val laptopBridge = object : LaptopBridge {
+            override fun paired() = LaptopPairing.remote(this@VexApp) != null
+            override suspend fun ask(text: String) = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                (LaptopPairing.remote(this@VexApp) ?: error("not paired")).ask(text)
+            }
+            override suspend fun status() = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                (LaptopPairing.remote(this@VexApp) ?: error("not paired")).status()
+            }
+        }
         engine = Engine(store, online, ideas = ideas, helper = OnlineIdeaHelper(online), brainStatus = { brainStatus() },
             assistant = assistant, intents = OnlineIntentHelper(online), packs = packs, planner = planner,
             memories = memories, core = core,
-            promptRunner = { system, prompt -> if (online.active) online.generate(system, listOf("user" to prompt), 700, json = false) else null })
+            promptRunner = { system, prompt -> if (online.active) online.generate(system, listOf("user" to prompt), 700, json = false) else null },
+            laptop = laptopBridge)
         backup = BackupManager(this, store, vault, ideas, planner, packs, memories)
         monetiser.onChange = { applyTier(); packsChanged() }
         applyTier()

@@ -22,6 +22,8 @@ class FakeLaptop : HttpTransport {
     val down = mutableSetOf<String>()          // hosts that refuse connections
     val readTimeout = mutableSetOf<String>()   // hosts that accept then time out
     var code = 200
+    var chatPostCode: Int? = null
+    var chatPost = """{"ok":true,"reply":"On the desk, slightly bored.","source":"groq","messages":[{"id":"1","role":"user","content":"hi"},{"id":"2","role":"assistant","content":"On the desk, slightly bored."}]}"""
     var ci404 = false
     var ciJson = """{"ok":true,"checked":1796481784,"overall":"failed","sources":[{"provider":"github","project":"VexPet/vex-android","ok":true,"runs":[{"id":"1","ref":"laptop-tab","sha":"abc1234","status":"failed","updated":"2026-12-06T01:00:00Z","url":"https://github.com/VexPet/vex-android/actions/runs/1","title":"x"}]},{"provider":"gitlab","project":"g/p","ok":false,"error":"project not found or private","runs":[]}]}"""
     var proposals = """{"ok":true,"nonce":"n1","pending_count":1,"failed_hidden":0,"items":[{"id":"ab12","title":"Tidy","risk":"low","files":["tools.py"],"status":"pending","kind":"code","can_redraft":false,"diff":"+x"}]}"""
@@ -30,12 +32,17 @@ class FakeLaptop : HttpTransport {
         val host = java.net.URI(url).host
         if (host in down) throw ConnectException("Connection refused")
         if (host in readTimeout) throw SocketTimeoutException("Read timed out")
-        if (code != 200) return HttpResponse(code, """{"ok":false,"error":"pairing token required"}""")
         val path = java.net.URI(url).path
+        if (path == "/api/chat" && m == "POST" && chatPostCode != null) {
+            val c = chatPostCode!!
+            val err = if (c == 429) "rate limited" else if (c == 401 || c == 403) "pairing token required" else "request failed"
+            return HttpResponse(c, """{"ok":false,"error":"$err"}""")
+        }
+        if (code != 200) return HttpResponse(code, """{"ok":false,"error":"pairing token required"}""")
         return HttpResponse(200, when (path) {
-            "/api/status" -> """{"ok":true,"name":"Vex","stage_label":"Imp Kit","generation":2,"hunger":40.5,"energy":80,"mood":55,"bond":12,"sleeping":false,"brain":"groq","ticker":"CPU 5%","links":{"primary":"https://$TS","alt":"https://$NG"}}"""
+            "/api/status" -> """{"ok":true,"name":"Vex","stage_label":"Imp Kit","generation":2,"hunger":40.5,"energy":80,"mood":55,"bond":12,"sleeping":false,"brain":"groq","ticker":"CPU 5%  RAM 42%","health":{"cpu_percent":5.4,"ram_percent":42.0,"disk_percent":70.0,"battery_percent":88.0,"uptime":"3h"},"links":{"primary":"https://$TS","alt":"https://$NG"}}"""
             "/api/ci" -> if (ci404) """{"ok":false,"error":"not found"}""" else ciJson
-            "/api/chat" -> """{"ok":true,"messages":[{"id":"1","role":"user","content":"hi"},{"id":"2","role":"assistant","content":"yo"}]}"""
+            "/api/chat" -> if (m == "POST") chatPost else """{"ok":true,"messages":[{"id":"1","role":"user","content":"hi"},{"id":"2","role":"assistant","content":"yo"}]}"""
             "/api/action" -> """{"ok":true,"line":"nom","status":{"name":"Vex","hunger":90}}"""
             "/api/motion" -> if (m == "GET") """{"nonce":"m1"}""" else """{"ok":true,"message":"Zero-G on."}"""
             "/api/proposals" -> if (m == "GET") proposals else """{"ok":true,"message":"Applied.","nonce":"n2","items":[]}"""
@@ -273,5 +280,47 @@ class LaptopTest {
         try { remote(FakeLaptop(), token = null).ci(); fail("needs token") } catch (_: LaptopAuthException) {}
         val f = FakeLaptop(); f.code = 401
         try { remote(f).ci(); fail("auth") } catch (_: LaptopAuthException) {}
+    }
+
+    // ---- phone chat talks to laptop Vex (existing POST /api/chat) ----
+    @Test fun askPostsTextAndReturnsReply() {
+        val f = FakeLaptop()
+        val a = remote(f).ask("how's your morning")
+        assertEquals("On the desk, slightly bored.", a.reply)
+        assertEquals("groq", a.source)
+        val post = f.reqs.single { it.method == "POST" && java.net.URI(it.url).path == "/api/chat" }
+        assertEquals("""{"text":"how's your morning"}""", post.body)
+        assertTrue(post.headers.containsKey(LaptopClient.HEADER))
+        assertFalse(post.url.contains(TOKEN))
+        assertFalse(post.body!!.contains(TOKEN))
+    }
+
+    @Test fun askFallsBackToLastAssistantMessageWhenReplyFieldMissing() {
+        val f = FakeLaptop()
+        f.chatPost = """{"ok":true,"messages":[{"id":"1","role":"user","content":"hi"},{"id":"2","role":"assistant","content":"yo from history"}]}"""
+        assertEquals("yo from history", remote(f).ask("hi").reply)
+    }
+
+    @Test fun ask401And429AreOneShotAndHaveClearErrors() {
+        val f = FakeLaptop(); f.chatPostCode = 401
+        try { remote(f).ask("hi"); fail() } catch (_: LaptopAuthException) {}
+        assertEquals(1, f.reqs.size)
+        assertEquals(LaptopTalk.AUTH, LaptopTalk.error(LaptopAuthException()))
+        val t = FakeLaptop(); t.chatPostCode = 429
+        try { remote(t).ask("hi"); fail() } catch (e: LaptopHttpException) {
+            assertEquals(429, e.code)
+            assertEquals(LaptopTalk.RATE, LaptopTalk.error(e))
+        }
+        assertEquals(1, t.reqs.size) // no retry loop
+    }
+
+    @Test fun statusParsesHealthAndStatusLineLeadsWithCpu() {
+        val s = remote(FakeLaptop()).status()
+        assertEquals(5, s.cpu); assertEquals(42, s.ram); assertEquals(88, s.battery); assertEquals("3h", s.uptime)
+        val line = LaptopTalk.statusLine(s, "cpu")
+        assertTrue(line, line.startsWith("Laptop Vex: CPU 5%."))
+        assertTrue(line, line.contains("Hunger 40") && line.contains("energy 80"))
+        assertFalse("token must not appear", line.contains(TOKEN))
+        assertFalse(line.contains(TS) || line.contains(NG))
     }
 }

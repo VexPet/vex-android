@@ -26,6 +26,8 @@ class Engine(
     var localIntents: ((String) -> String?)? = { LocalIntents.rewrite(it) },
     /** Runs a pack prompt template on the online brain: (system, filled prompt) -> reply, or null when online is off. */
     var promptRunner: (suspend (String, String) -> String?)? = null,
+    /** Optional bridge to the already-paired laptop Vex (chat + live status). Null when the app has no laptop support. */
+    val laptop: LaptopBridge? = null,
 ) {
     private var quiz: QuizSession? = null
     val quizActive get() = quiz != null
@@ -39,7 +41,7 @@ class Engine(
         val when_ = try { nowLabel(clock()) } catch (_: Exception) { "" }
         return BrainContext(
             store.state.name, store.state.summary(), store.notes.toList(), store.chat.toList(),
-            behavior(), mems, when_,
+            behavior(), mems, when_, laptopPaired = laptop?.paired() == true,
         )
     }
 
@@ -202,6 +204,8 @@ class Engine(
                 if (nn.isBlank()) "That's not a name, that's a keyboard sneeze." else { s.name = nn; "Fine. Call me $nn." }
             }
             "time" -> SimpleDateFormat("EEEE d MMMM, h:mm a", Locale.getDefault()).format(Date(now))
+            "laptop_chat" -> laptopChat(cmd.arg).also { source = it.second }.first
+            "laptop_status" -> laptopStatus(cmd.arg).also { source = "laptop vex" }
             "brain" -> "Brain: ${brainStatus()}"
             "backup" -> { fx += Effect.BACKUP; "Packing an encrypted backup…" }
             "backup_password" -> { fx += Effect.BACKUP_PASSWORD; "Type a backup password on screen (never say it out loud)." }
@@ -229,6 +233,22 @@ class Engine(
     private fun finish(r: EngineResult, started: Long): EngineResult {
         core?.record(r.source, clock() - started, cacheHit = (brain as? OnlineBrain)?.lastCacheHit == true)
         return r
+    }
+
+    private suspend fun laptopChat(text: String): Pair<String, String?> {
+        if (laptop?.paired() != true) return LaptopTalk.NOT_PAIRED to "laptop vex"
+        if (text.isBlank()) return LaptopTalk.EMPTY to "laptop vex"
+        return try {
+            val a = laptop.ask(text)
+            val body = a.reply.ifBlank { "Laptop Vex didn't say anything back." }
+            val line = if (body.startsWith("Laptop Vex:", ignoreCase = true)) body else "Laptop Vex: $body"
+            line to "laptop vex"
+        } catch (e: Exception) { LaptopTalk.error(e) to "laptop vex" }
+    }
+
+    private suspend fun laptopStatus(focus: String): String {
+        if (laptop?.paired() != true) return LaptopTalk.NOT_PAIRED
+        return try { LaptopTalk.statusLine(laptop.status(), focus) } catch (e: Exception) { LaptopTalk.error(e) }
     }
 
     private fun rememberFact(text: String): String {

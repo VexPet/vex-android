@@ -167,7 +167,7 @@ class LaptopClient(
     fun get(origin: String, path: String): JSONObject =
         handle(transport.get(url(origin, path), headers(origin, false), connectMs, readMs))
 
-    fun post(origin: String, path: String, body: JSONObject): JSONObject =
+    fun post(origin: String, path: String, body: JSONObject, readMs: Int = this.readMs): JSONObject =
         handle(transport.post(url(origin, path), headers(origin, true), body.toString(), connectMs, readMs))
 
     private fun handle(r: HttpResponse): JSONObject {
@@ -236,11 +236,18 @@ data class LaptopStatus(
     val hunger: Int, val energy: Int, val mood: Int, val bond: Int,
     val sleeping: Boolean, val brain: String, val ticker: String, val pose: String,
     val links: Pair<String?, String?>?,
+    val cpu: Int? = null, val ram: Int? = null, val disk: Int? = null, val battery: Int? = null, val uptime: String? = null,
 ) {
     companion object {
         private fun pct(v: Double) = v.toInt().coerceIn(0, 100) // laptop stats are 0-100, same as the web page bars
+        private fun optPct(o: JSONObject?, key: String): Int? {
+            if (o == null || !o.has(key) || o.isNull(key)) return null
+            val v = o.optDouble(key, Double.NaN)
+            return if (v.isNaN()) null else pct(v)
+        }
         fun parse(o: JSONObject): LaptopStatus {
             val l = o.optJSONObject("links")
+            val h = o.optJSONObject("health")
             return LaptopStatus(
                 name = o.optString("name", "Vex").ifBlank { "Vex" }.take(40),
                 stageLabel = o.optString("stage_label", o.optString("stage", "")).take(40),
@@ -251,6 +258,9 @@ data class LaptopStatus(
                 brain = o.optString("brain", "").take(60), ticker = o.optString("ticker", "").take(120),
                 pose = o.optString("pose", "").take(30),
                 links = l?.let { (it.optString("primary").ifBlank { null }) to (it.optString("alt").ifBlank { null }) },
+                cpu = optPct(h, "cpu_percent"), ram = optPct(h, "ram_percent"),
+                disk = optPct(h, "disk_percent"), battery = optPct(h, "battery_percent"),
+                uptime = h?.optString("uptime")?.ifBlank { null }?.take(40),
             )
         }
     }
@@ -352,11 +362,81 @@ data class LaptopCi(val overall: String, val checked: Long, val stale: Boolean, 
 }
 
 /** The laptop Vex API as the Laptop screen uses it. Blocking; call off the main thread. */
+data class LaptopAnswer(val reply: String, val source: String?, val status: LaptopStatus?)
+
+/** Phone-chat bridge to the already-paired laptop. Engine stays Android-free; VexApp wires this up. */
+interface LaptopBridge {
+    fun paired(): Boolean
+    suspend fun ask(text: String): LaptopAnswer
+    suspend fun status(): LaptopStatus
+}
+
+/** One-line errors and a compact live-stats line for the phone chat. Never includes hosts or tokens. */
+object LaptopTalk {
+    const val NOT_PAIRED = "Not paired with laptop Vex. Open MORE → LAPTOP → HOW TO PAIR."
+    const val OFFLINE = "Laptop Vex is offline right now. Check the Laptop tab, or try again when the laptop is up."
+    const val AUTH = "The laptop refused the pairing code. Open MORE → LAPTOP and scan the Phone Link QR again."
+    const val RATE = "Laptop Vex is rate-limited right now. Wait a bit and try again."
+    const val TIMEOUT = "Laptop Vex didn't answer in time. Try again in a moment."
+    const val EMPTY = "Say what you want me to tell laptop Vex, like: laptop: how's your morning."
+
+    fun error(e: Exception): String = when (e) {
+        is LaptopAuthException -> AUTH
+        is LaptopHttpException -> when (e.code) {
+            401, 403 -> AUTH
+            429 -> RATE
+            else -> e.message?.takeIf { it.isNotBlank() }?.let { "Laptop Vex didn't answer: ${it.take(120)}" }
+                ?: "Laptop Vex didn't answer (${e.code})."
+        }
+        is java.net.SocketTimeoutException -> TIMEOUT
+        is java.io.IOException -> OFFLINE
+        else -> "Couldn't reach laptop Vex."
+    }
+
+    fun statusLine(s: LaptopStatus, focus: String = ""): String {
+        val wake = if (s.sleeping) "asleep" else "awake"
+        val who = "${s.name} on the laptop" + listOfNotNull(
+            s.stageLabel.ifBlank { null },
+            if (s.generation > 0) "gen ${s.generation}" else null,
+        ).let { if (it.isEmpty()) "" else " (${it.joinToString(", ")})" }
+        val vitals = "Hunger ${s.hunger}, energy ${s.energy}, mood ${s.mood}, bond ${s.bond}."
+        val hw = listOfNotNull(
+            s.cpu?.let { "CPU $it%" }, s.ram?.let { "RAM $it%" }, s.disk?.let { "disk $it%" },
+            s.battery?.let { "battery $it%" }, s.uptime?.let { "up $it" },
+        ).joinToString(", ").ifBlank { s.ticker }
+        val brain = s.brain.takeIf { it.isNotBlank() }?.let { " Brain: $it." } ?: ""
+        val focusBit = when (focus) {
+            "cpu" -> s.cpu?.let { "CPU $it%." } ?: s.ticker.takeIf { it.isNotBlank() }?.let { "$it." }
+            "ram" -> s.ram?.let { "RAM $it%." } ?: s.ticker.takeIf { it.isNotBlank() }?.let { "$it." }
+            else -> null
+        }
+        return "Laptop Vex: " + listOfNotNull(focusBit, "$who is $wake.", vitals, hw.ifBlank { null }?.let { "$it." }, brain.ifBlank { null }).joinToString(" ").replace("..", ".").trim()
+    }
+}
+
 class LaptopRemote(val session: LaptopSession, private val client: LaptopClient) {
     data class Result(val ok: Boolean, val message: String, val status: LaptopStatus?)
 
     fun status(): LaptopStatus = session.call(true) { LaptopStatus.parse(client.get(it, "/api/status")) }
     fun chat(): List<LaptopChat> = session.call(true) { LaptopParse.chat(client.get(it, "/api/chat")) }
+
+    /**
+     * Send one line to laptop Vex (POST /api/chat). Uses the existing 8787 endpoint; no extra laptop deploy needed.
+     * Prefers the `reply` field; falls back to the last assistant message if an older laptop only returns history.
+     * Chat can take a while, so the read timeout is longer than for status polls. Failover stays as for other POSTs
+     * (only when the first attempt never arrived) — no retry loop on 401 or 429.
+     */
+    fun ask(text: String): LaptopAnswer {
+        val t = text.trim().take(8_000)
+        require(t.isNotEmpty()) { "empty message" }
+        return session.call(false) { o ->
+            val r = client.post(o, "/api/chat", JSONObject().put("text", t), readMs = 45_000)
+            val reply = r.optString("reply").ifBlank {
+                LaptopParse.chat(r).lastOrNull { it.role == "assistant" || it.role == "vex" }?.content.orEmpty()
+            }.trim().take(2_000)
+            LaptopAnswer(reply, r.optString("source").ifBlank { null }, r.optJSONObject("status")?.let { LaptopStatus.parse(it) })
+        }
+    }
 
     fun say(text: String): List<LaptopChat> {
         val t = text.trim().take(2000)

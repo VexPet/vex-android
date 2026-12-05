@@ -49,6 +49,8 @@ object Commands {
             low in setOf("overlay on", "show", "come out", "float on screen") -> Command("overlay_on", raw = raw)
             low in setOf("overlay off", "hide", "go away") -> Command("overlay_off", raw = raw)
             low in setOf("clear chat", "clear history") -> Command("clear_chat", raw = raw)
+            laptopChatArg(t) != null -> Command("laptop_chat", laptopChatArg(t)!!, raw)
+            laptopStatusArg(low) != null -> Command("laptop_status", laptopStatusArg(low)!!, raw)
             low in setOf("ideas", "show ideas", "my ideas", "pending ideas", "list ideas") -> Command("ideas", raw = raw)
             low in setOf("suggest", "suggest something", "suggest an idea", "give me an idea", "any ideas", "got any ideas", "what would you change") -> Command("idea_ask", raw = raw)
             low.startsWith("idea:") -> Command("idea", stripPrefix(raw).substring(5).trim(), raw)
@@ -110,7 +112,48 @@ object Commands {
 • convert 5 km to miles · 30 c to f · 100 usd to aud
 • packs — what your packs add · quiz / quiz <name> · routine <name> · prompt <name>: <text> · use persona <name>
 • set backup password · backup now · restore
+• laptop: <message>  or  @laptop <message> — send a line to laptop Vex (needs MORE → LAPTOP pairing)
+• how's the laptop · laptop status · laptop cpu — live laptop stats, no internet brain needed
 • overlay on / off — the floating squid
 • rename <name> · clear chat · help
 TALK listens for 30 s. Chain commands with a pause or "then"."""
+
+    /** "laptop: hi" or "@laptop hi" / "@laptop: hi". Returns the message (possibly blank). Null if this isn't that command. */
+    fun laptopChatArg(t: String): String? {
+        val low = t.lowercase()
+        for (p in listOf("laptop:", "@laptop:", "@laptop")) {
+            if (low.startsWith(p)) return t.substring(p.length).trim()
+        }
+        return null
+    }
+
+    /** Live-stats questions about the already-paired laptop. Not "laptop:" chat, and not a request to pair. */
+    fun laptopStatusArg(low: String): String? {
+        val t = low.trim().trimEnd('.', '!', '?').trim()
+        if (t.startsWith("laptop:") || t.startsWith("@laptop")) return null
+        if (!t.contains("laptop")) return null
+        val focus = when {
+            t.contains("cpu") || t.contains("processor") -> "cpu"
+            t.contains("ram") || (t.contains("memory") && !t.contains("remember")) -> "ram"
+            else -> ""
+        }
+        val exact = setOf(
+            "how's the laptop", "hows the laptop", "how is the laptop",
+            "how's the laptop doing", "hows the laptop doing", "how is the laptop doing",
+            "how's laptop vex", "hows laptop vex", "how is laptop vex",
+            "how's my laptop", "hows my laptop", "how is my laptop",
+            "laptop status", "laptop stats", "laptop health", "laptop ticker", "laptop vitals",
+            "laptop vex status", "what's the laptop status", "whats the laptop status", "what is the laptop status",
+            "is the laptop awake", "is laptop vex awake",
+            "laptop cpu", "laptop ram", "laptop memory",
+            "how's the laptop cpu", "hows the laptop cpu", "what's the laptop cpu", "whats the laptop cpu",
+        )
+        if (t in exact) return focus
+        // short "how is / how's … laptop … status/cpu" variants, not pairing or linking talk
+        if (t.length > 48) return null
+        if (listOf("pair", "link", "connect", "talk to", "tell", "say ", "remember", "idea").any { it in t }) return null
+        val asked = t.startsWith("how") || t.startsWith("what") || t.startsWith("is ") || t.startsWith("laptop ")
+        val cue = listOf("status", "stats", "cpu", "ram", "ticker", "health", "vitals", "awake").any { it in t }
+        return if (asked && cue) focus else null
+    }
 }
