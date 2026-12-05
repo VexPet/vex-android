@@ -62,7 +62,7 @@ class PacksActivity : VexSheet() {
         list.removeAllViews()
         val pm = app.packs
         if (pm.installed.isEmpty()) {
-            list.addView(text(13f).apply { text = "\nNo packs yet. Tap FREE SAMPLES to try a skin, a trivia pack and a focus routine pack, or add a .vexpack / .json file."; setPadding(0, dp(8), 0, 0) })
+            list.addView(text(13f).apply { text = "\nNo packs yet. Tap FREE SAMPLES to try the bundled packs (Necrotic and Neon Reef skins, Aussie Trivia, Focus and Habits), or add a .vexpack / .json file."; setPadding(0, dp(8), 0, 0) })
             return
         }
         for (e in pm.installed) {

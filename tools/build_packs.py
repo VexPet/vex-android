@@ -32,6 +32,35 @@ def neon_frames():
                     px[x, y] = (min(255, int(rr * 255)), min(255, int(gg * 255)), min(255, int(bb * 255)), a)
             im.save(os.path.join(dst, f"{pose}_{i}.webp"), "WEBP", quality=90, method=6)
 
+def necrotic_frames():
+    """Necrotic sprites: the GPL squid frames recoloured (green glow -> blood red veins/eyes, armour blackened)."""
+    from PIL import Image
+    src = os.path.join(ROOT, "app", "src", "main", "assets", "sprites", "alpha")
+    dst = os.path.join(SRC, "necrotic", "images")
+    os.makedirs(dst, exist_ok=True)
+    for pose, n in (("hover", 8), ("float", 8), ("talk", 4)):
+        for i in range(n):
+            im = Image.open(os.path.join(src, f"{pose}_{i:02d}_r.webp")).convert("RGBA")
+            px = im.load()
+            for y in range(im.height):
+                for x in range(im.width):
+                    r, g, b, a = px[x, y]
+                    if a == 0: continue
+                    h, s, v = colorsys.rgb_to_hsv(r / 255, g / 255, b / 255)
+                    if s > 0.2 and g >= r and g >= b:      # glowing green -> necrotic red (bright eyes) / blood (veins)
+                        if v > 0.45:
+                            h, s, v = 0.995, min(1.0, s * 1.25), min(1.0, v * 1.08)
+                        else:
+                            h, s, v = 0.0, min(1.0, s * 1.35), max(0.22, min(0.58, v * 1.05))
+                        rr, gg, bb = colorsys.hsv_to_rgb(h, s, v)
+                    else:                                  # armour: blackened, faint crimson sheen on highlights
+                        rr = r / 255 * 0.58 + (0.10 if v > 0.28 else 0.02)
+                        gg = g / 255 * 0.38
+                        bb = b / 255 * 0.36
+                    px[x, y] = (min(255, int(rr * 255)), min(255, int(gg * 255)), min(255, int(bb * 255)), a)
+            im.save(os.path.join(dst, f"{pose}_{i}.webp"), "WEBP", quality=90, method=6)
+
+
 def build(name):
     d = os.path.join(SRC, name)
     manifest = json.load(open(os.path.join(d, "manifest.json")))
@@ -57,5 +86,8 @@ def build(name):
 if __name__ == "__main__":
     if not os.path.isdir(os.path.join(SRC, "neon-reef", "images")) or not os.listdir(os.path.join(SRC, "neon-reef", "images")):
         neon_frames()
+    if not os.path.isdir(os.path.join(SRC, "necrotic", "images")) or not os.listdir(os.path.join(SRC, "necrotic", "images")):
+        necrotic_frames()
     for n in sorted(os.listdir(SRC)):
-        build(n)
+        if os.path.isdir(os.path.join(SRC, n)):
+            build(n)

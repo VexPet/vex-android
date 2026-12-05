@@ -343,7 +343,7 @@ class MainActivity : Activity() {
             "\nBACKUP: ${if (vault.hasPassword()) "password set" else "no password yet"}" +
             "\nREMINDERS: ${if (Alarms.canExact(this)) "exact" else "approximate (tap EXACT REMINDERS)"}" +
             "\nCHECK-IN: ${if (app.planner.checkinOn) Assistant.fmtTime(app.planner.checkinHour, app.planner.checkinMinute) else "off"}" +
-            "\nPACKS: ${app.packs.active().size} on of ${app.packs.installed.size}" + (app.packs.activeSkin()?.let { " · skin: ${it.name}" } ?: "") +
+            "\nPACKS: ${app.packs.active().size} out of ${app.packs.installed.size}" + (app.packs.activeSkin()?.let { " · skin: ${it.name}" } ?: "") +
             "\nBUILD: ${BuildConfig.VERSION_NAME} (${Flavor.ID}) · ${app.monetiser.status()}" +
             "\n\nVEX CORE\n" + app.core.snapshot(
                 memories = app.memories.size,

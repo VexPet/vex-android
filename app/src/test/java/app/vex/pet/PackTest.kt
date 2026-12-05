@@ -167,12 +167,24 @@ class PackReaderTest {
 
     @Test fun shippedSamplePacksAllValidate() {
         val files = PackFixtures.sampleDir().listFiles()!!.filter { it.name.endsWith(".vexpack") || it.name.endsWith(".json") }
-        assertEquals(3, files.size)
+        assertEquals(4, files.size)
         val packs = files.map { PackReader.read(it.readBytes()) }
         assertTrue(packs.any { it.skin?.sprites?.get("hover")?.size == 8 })
         assertTrue(packs.any { it.quizzes.size == 2 && it.quizzes.all { q -> q.questions.size == 10 } })
         assertTrue(packs.any { it.routines.size == 3 && it.prompts.size == 3 })
         assertTrue(packs.none { it.premium })
+        val necrotic = packs.single { it.id == "vex.sample.necrotic" }
+        assertEquals("Necrotic", necrotic.name)
+        assertEquals("GPL-3.0-or-later", necrotic.licence)
+        assertFalse(necrotic.premium)
+        assertEquals(8, necrotic.skin!!.sprites["hover"]!!.size)
+        assertEquals(8, necrotic.skin!!.sprites["float"]!!.size)
+        assertEquals(4, necrotic.skin!!.sprites["talk"]!!.size)
+        assertEquals(20, necrotic.images.size)
+        // Main text (primary) meets WCAG AA (4.5:1). Accent meets the pack rule of 3:1 (and AA large).
+        assertTrue(Skin.contrast(necrotic.skin!!.primary, necrotic.skin!!.background) >= 4.5)
+        assertTrue(Skin.contrast(necrotic.skin!!.accent, necrotic.skin!!.background) >= 3.0)
+        assertTrue(Skin.contrast(necrotic.skin!!.dim, necrotic.skin!!.background) >= 4.5)
     }
 }
 
@@ -242,6 +254,25 @@ class PackManagerTest {
         assertEquals(20, pm.skinImages().size)
         pm.useSkin(null); assertNull(pm.activeSkin())
         pm.useSkin("vex.sample.neon-reef"); pm.setEnabled("vex.sample.neon-reef", false); assertNull(pm.activeSkin())
+    }
+
+    @Test fun seedBundledInstallsOnceAndLeavesRemovedPacksGone() {
+        val dir = tmp.newFolder()
+        val files = PackFixtures.sampleDir().listFiles()!!.filter { it.name.startsWith("vex-") }.sortedBy { it.name }.map { it.readBytes() }
+        val pm = PackManager(dir, { PNOW })
+        assertEquals(4, pm.seedBundled(files))
+        assertEquals(4, pm.installed.size)
+        assertTrue(pm.installed.all { it.source == "sample" && it.enabled })
+        assertNull(pm.activeSkin()) // default squid stays until the user picks a skin
+        assertEquals(setOf("vex.sample.aussie-trivia", "vex.sample.focus-habits", "vex.sample.necrotic", "vex.sample.neon-reef"), pm.installed.map { it.pack.id }.toSet())
+        assertEquals(0, pm.seedBundled(files)) // second launch does nothing
+        pm.remove("vex.sample.necrotic")
+        assertEquals(3, pm.installed.size)
+        assertEquals(0, pm.seedBundled(files)) // a removed pack is not put back
+        val again = PackManager(dir, { PNOW })
+        assertEquals(3, again.installed.size)
+        assertNull(again.get("vex.sample.necrotic"))
+        assertEquals(0, again.seedBundled(files))
     }
 }
 

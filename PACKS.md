@@ -65,6 +65,7 @@ sha256sum ../my-pack.vexpack     # publish this next to the download
 The samples in `packs/src/` are built by `tools/build_packs.py` (deterministic zips, so stable hashes).
 
 ## Samples
+- **Necrotic** (`vex-necrotic.vexpack`, GPL-3.0-or-later): a near-black and blood-red skin with recoloured sprites (blackened body, red veins and eyes), plus the Necrotic sentinel persona.
 - **Neon Reef** (`vex-neon-reef.vexpack`, GPL-3.0-or-later): a cyan and coral skin with recoloured sprites, plus the Reef drifter persona.
 - **Aussie Trivia** (`vex-aussie-trivia.json`, CC-BY-4.0): two 10-question quizzes and a Quizmaster persona.
 - **Focus and Habits** (`vex-focus-habits.vexpack`, CC0-1.0): routines, "focus time" and "break time" shortcuts, prompt templates and a rule.

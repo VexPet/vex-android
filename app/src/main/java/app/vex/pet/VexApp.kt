@@ -36,6 +36,10 @@ class VexApp : Application() {
         monetiser = Monetiser(mode, Flavor.billing(this, mode), Entitlements(java.io.File(filesDir, "entitlements.json")))
         packs = PackManager(filesDir, appVersion = BuildConfig.VERSION_CODE)
         packs.unlocked = { p -> Flavor.ALL_PACKS_FREE || monetiser.packUnlocked(p.premium, p.productId) }
+        runCatching {
+            val names = assets.list("packs")?.filter { it.endsWith(".vexpack") || it.endsWith(".json") }?.sorted().orEmpty()
+            packs.seedBundled(names.mapNotNull { n -> runCatching { assets.open("packs/$n").use { it.readBytes() } }.getOrNull() })
+        }
         ideas.dailyCap = { monetiser.ideasPerDay() }
         memories = MemoryStore(filesDir)
         core = CoreStats(java.io.File(filesDir, "core-stats.json"))

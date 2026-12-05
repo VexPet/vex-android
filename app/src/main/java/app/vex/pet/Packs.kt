@@ -382,13 +382,15 @@ class PackManager(
     var unlocked: (Pack) -> Boolean = { true }
     val installed = mutableListOf<Installed>()
     var skinPack: String? = null; private set
+    /** Bundled sample ids already offered (so a pack the user removed is not put back on the next launch). */
+    private val seededBundled = mutableSetOf<String>()
     private val packDir get() = File(dir, "packs")
     private val regFile get() = File(dir, "packs.json")
 
     init { load() }
 
     @Synchronized fun load() {
-        installed.clear(); skinPack = null
+        installed.clear(); skinPack = null; seededBundled.clear()
         val reg = runCatching { JSONObject(regFile.readText()) }.getOrNull() ?: return
         reg.optJSONArray("items")?.let { a ->
             for (i in 0 until a.length()) a.optJSONObject(i)?.let { e ->
@@ -398,17 +400,38 @@ class PackManager(
             }
         }
         skinPack = reg.optString("skin", "").ifBlank { null }?.takeIf { id -> installed.any { it.pack.id == id && it.pack.skin != null } }
+        reg.optJSONArray("seededBundled")?.let { a -> for (i in 0 until a.length()) a.optString(i).takeIf { it.isNotBlank() }?.let { seededBundled += it } }
     }
 
     @Synchronized fun save() {
         dir.mkdirs()
         val o = JSONObject().put("skin", skinPack ?: "")
             .put("items", JSONArray().apply { installed.forEach { put(JSONObject().put("id", it.pack.id).put("enabled", it.enabled).put("at", it.installedAt).put("source", it.source)) } })
+            .put("seededBundled", JSONArray().apply { seededBundled.sorted().forEach { put(it) } })
         val tmp = File(dir, ".packs.json.tmp"); tmp.writeText(o.toString())
         if (!tmp.renameTo(regFile)) { regFile.writeText(o.toString()); tmp.delete() }
     }
 
     fun preview(bytes: ByteArray): Pack = PackReader.read(bytes, appVersion)
+
+    /**
+     * Install bundled sample packs the user has not been offered yet. Safe on every launch.
+     * Already-installed packs are just marked seeded. Packs the user later removes stay gone.
+     * Does not change the active skin if none was selected (the default squid stays).
+     */
+    @Synchronized fun seedBundled(files: List<ByteArray>): Int {
+        val skinWas = skinPack
+        var added = 0
+        for (bytes in files) {
+            val p = runCatching { preview(bytes) }.getOrNull() ?: continue
+            if (p.id in seededBundled) continue
+            if (get(p.id) != null) { seededBundled += p.id; continue }
+            if (install(bytes, "sample").isSuccess) { seededBundled += p.id; added++ }
+        }
+        if (skinWas == null && skinPack != null) skinPack = null
+        save()
+        return added
+    }
 
     /** Install (or update in place, keeping on/off). The bytes are validated again here. */
     @Synchronized fun install(bytes: ByteArray, source: String = "file"): Result<Pack> = runCatching {
