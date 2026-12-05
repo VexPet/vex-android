@@ -1,0 +1,68 @@
+# Vex Android CI for GitLab: the same three jobs as .github/workflows/ci.yml.
+# Build + unit tests for play, foss and laptoptest; debug APKs as artifacts. No secrets, no signing, no publishing.
+# Uses GitLab shared runners (Free plan: 400 compute minutes / month on a private project; see CI-NOTES in the report).
+workflow:
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+    - if: $CI_COMMIT_BRANCH && $CI_OPEN_MERGE_REQUESTS
+      when: never
+    - if: $CI_COMMIT_BRANCH
+
+default:
+  image: eclipse-temurin:21-jdk
+  interruptible: true
+  timeout: 30m
+  cache:
+    key: gradle-$CI_COMMIT_REF_SLUG
+    paths:
+      - .gradle-home/caches
+      - .gradle-home/wrapper
+    policy: pull-push
+
+variables:
+  GRADLE_USER_HOME: "$CI_PROJECT_DIR/.gradle-home"
+  ANDROID_HOME: /opt/android-sdk
+  ANDROID_SDK_ROOT: /opt/android-sdk
+  GRADLE_OPTS: "-Dorg.gradle.daemon=false -Dfile.encoding=UTF-8"
+  SDK_TOOLS_ZIP: commandlinetools-linux-11076708_latest.zip
+
+.android-setup: &android-setup
+  - apt-get update -qq && apt-get install -y -qq --no-install-recommends unzip curl git ca-certificates > /dev/null
+  - mkdir -p "$ANDROID_HOME/cmdline-tools"
+  - curl -fsSL -o /tmp/sdk.zip "https://dl.google.com/android/repository/$SDK_TOOLS_ZIP"
+  - unzip -q /tmp/sdk.zip -d "$ANDROID_HOME/cmdline-tools" && mv "$ANDROID_HOME/cmdline-tools/cmdline-tools" "$ANDROID_HOME/cmdline-tools/latest"
+  - yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
+  - $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager "platforms;android-36" "build-tools;36.0.0" "platform-tools" > /dev/null
+  - echo "sdk.dir=$ANDROID_HOME" > local.properties
+
+.build-test:
+  stage: test
+  script:
+    - *android-setup
+    - if [ -n "$TEST_TASK" ]; then ./gradlew --stacktrace ":app:$TEST_TASK"; fi
+    - ./gradlew --stacktrace ":app:$ASSEMBLE_TASK"
+    - mkdir -p dist
+    - for f in $(find app/build/outputs/apk -name '*.apk'); do cp "$f" "dist/vex-$VARIANT-$CI_COMMIT_SHORT_SHA.apk"; done
+    - (cd dist && sha256sum *.apk | tee SHA256SUMS)
+  artifacts:
+    name: "vex-$VARIANT-apk"
+    when: always
+    expire_in: 14 days
+    paths:
+      - dist/
+      - app/build/reports/tests/
+    reports:
+      junit: app/build/test-results/**/*.xml
+
+play-debug:
+  extends: .build-test
+  variables: { VARIANT: play-debug, TEST_TASK: testPlayDebugUnitTest, ASSEMBLE_TASK: assemblePlayDebug }
+
+foss-debug:
+  extends: .build-test
+  variables: { VARIANT: foss-debug, TEST_TASK: testFossDebugUnitTest, ASSEMBLE_TASK: assembleFossDebug }
+
+# laptoptest = play flavour, other applicationId. AGP has no unit-test task for it (debug only), so assemble-only.
+play-laptoptest:
+  extends: .build-test
+  variables: { VARIANT: play-laptoptest, TEST_TASK: "", ASSEMBLE_TASK: assemblePlayLaptoptest }

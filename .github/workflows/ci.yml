@@ -1,0 +1,84 @@
+# Vex Android CI: build + unit tests for the play, foss and laptoptest variants, debug APKs as artifacts.
+# Lean on purpose: no secrets, no signing keys, no release builds, no publishing. Debug-signed APKs only.
+# The GitLab twin of this file is .gitlab-ci.yml (same three jobs). Keep them in step.
+name: CI
+
+on:
+  push:
+    branches: ["**"]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-test:
+    name: ${{ matrix.variant }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # variant            unit tests                      assemble
+          - variant: play-debug
+            test: testPlayDebugUnitTest
+            assemble: assemblePlayDebug
+          - variant: foss-debug
+            test: testFossDebugUnitTest
+            assemble: assembleFossDebug
+          # AGP only creates unit-test tasks for the debug build type. laptoptest is the play flavour with another
+          # applicationId/label, so it runs the same tests as play-debug and is assemble-only here.
+          - variant: play-laptoptest
+            test: ""
+            assemble: assemblePlayLaptoptest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      # ubuntu-latest ships the Android SDK (platform 36 + build-tools); this only accepts licences.
+      - name: Accept Android SDK licences
+        run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          cache-read-only: ${{ github.ref != 'refs/heads/main' }}
+
+      - name: Unit tests (${{ matrix.variant }})
+        if: matrix.test != ''
+        run: ./gradlew --no-daemon --stacktrace :app:${{ matrix.test }}
+
+      - name: Build debug APK (${{ matrix.variant }})
+        run: ./gradlew --no-daemon --stacktrace :app:${{ matrix.assemble }}
+
+      - name: Name the APK and write its SHA-256
+        run: |
+          set -eu
+          mkdir -p dist
+          for f in $(find app/build/outputs/apk -name '*.apk'); do
+            cp "$f" "dist/vex-${{ matrix.variant }}-$(git rev-parse --short HEAD).apk"
+          done
+          (cd dist && sha256sum *.apk | tee SHA256SUMS)
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: vex-${{ matrix.variant }}-apk
+          path: dist/
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Upload test reports on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: vex-${{ matrix.variant }}-test-reports
+          path: app/build/reports/tests/
+          retention-days: 7
