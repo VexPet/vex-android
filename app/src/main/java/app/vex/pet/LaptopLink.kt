@@ -129,6 +129,20 @@ object LaptopPoll {
     const val TUNNEL_MS = 30_000L
     /** 3 s on the tailnet, 30 s on ngrok/Cloudflare (ngrok's free plan caps requests per month). */
     fun intervalMs(origin: String?): Long = if (origin != null && LaptopHosts.kindOf(origin) == OriginKind.TAILSCALE) TAILSCALE_MS else TUNNEL_MS
+
+    /** v1.5.1: proposals are a big payload for the laptop to build, so the Proposals tab refetches them this often (tab switch and actions still fetch at once). */
+    const val PROPOSALS_MS = 15_000L
+    private const val FAIL_CAP_TAILSCALE_MS = 30_000L
+    private const val FAIL_CAP_TUNNEL_MS = 120_000L
+
+    /** v1.5.1: while the laptop is unreachable, back off instead of knocking every 3 s (radio wakeups, ngrok quota). Any success resets it. */
+    fun backoffMs(base: Long, failures: Int): Long {
+        if (failures <= 0) return base
+        val cap = if (base <= TAILSCALE_MS) FAIL_CAP_TAILSCALE_MS else FAIL_CAP_TUNNEL_MS
+        return minOf(cap, base shl minOf(failures, 6)).coerceAtLeast(base)
+    }
+
+    fun proposalsDue(lastAt: Long, now: Long, force: Boolean): Boolean = force || lastAt <= 0L || now - lastAt >= PROPOSALS_MS || now < lastAt
 }
 
 class LaptopAuthException : IOException("The laptop refused the pairing code. Scan the Phone Link QR again.")

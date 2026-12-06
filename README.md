@@ -46,6 +46,9 @@ SDK: /workspace/android-sdk (local.properties). JDK 21. AGP 9.5.3, Kotlin plugin
 - Tests: `PackTest.kt`, `MonetiseTest.kt`, and `src/testPlay|testFoss/FlavorSeparationTest.kt`.
 - Reproducible builds: no VCS info or dependency metadata in the APK, deterministic packs. F-Droid: see SUBMIT-TO-FDROID.md and `fdroid/app.vex.pet.foss.yml`.
 
+## v1.5.1
+- Efficiency only, no new features: Laptop tab backs off while the laptop is unreachable (`LaptopPoll.backoffMs`), the Proposals tab refetches at most every 15 s (`LaptopPoll.proposalsDue`), and the overlay pet stops its timer while the screen is off. Pairs best with laptop Vex batch 47 (proposals payload about 30x cheaper to build). Tests: `EfficiencyTest.kt`.
+
 ## v1.5.0
 - Laptop tab merged into the main app (see "Laptop tab" below), phone-chat bridge to laptop Vex, CI card, Necrotic pack.
 - **LINK channel** (needs laptop Vex batch 46): a shared thread between phone Vex, laptop Vex and you. See "Link channel" below.

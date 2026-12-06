@@ -194,6 +194,8 @@ class OverlayService : Service() {
                 saver -> 160L                       // ~6 fps in system battery saver
                 else -> 40L
             }
+            // v1.5.1: screen off means no timer at all. The power receiver restarts the ticker on SCREEN_ON.
+            if (!interactive) return
             handler.postDelayed(this, delay)
         }
     }

@@ -1,0 +1,4 @@
+1.5.1
+• Lighter on battery: the Laptop tab backs off while the laptop is unreachable (3 s to 30 s on Tailscale, 30 s to 2 min on a tunnel) instead of knocking every few seconds.
+• Proposals refresh every 15 s on its own tab instead of every poll; opening the tab or acting on a card still fetches at once.
+• The floating pet stops its timer completely while the screen is off.

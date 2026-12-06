@@ -128,6 +128,8 @@ class LaptopActivity : VexSheet() {
     private lateinit var msgText: TextView
     private lateinit var ciText: TextView
     private var ciAt = 0L
+    private var propsAt = 0L
+    private var failStreak = 0
     private var ciInFlight = false
     private var ciUrl: String? = null
     private lateinit var paired: View
@@ -150,7 +152,7 @@ class LaptopActivity : VexSheet() {
     private val tick = object : Runnable {
         override fun run() {
             refresh()
-            handler.postDelayed(this, remote?.session?.pollMs ?: LaptopPoll.TUNNEL_MS)
+            handler.postDelayed(this, LaptopPoll.backoffMs(remote?.session?.pollMs ?: LaptopPoll.TUNNEL_MS, failStreak))
         }
     }
 
@@ -289,19 +291,22 @@ class LaptopActivity : VexSheet() {
         val r = remote ?: return
         if (authFailed || (inFlight && !force)) return
         inFlight = true
-        val wantChat = tab == 0; val wantProps = tab == 1
+        val wantChat = tab == 0
+        val wantProps = tab == 1 && LaptopPoll.proposalsDue(propsAt, System.currentTimeMillis(), force)
         scope.launch {
             try {
                 val (st, chat, props) = withContext(Dispatchers.IO) {
                     Triple(r.status(), if (wantChat) r.chat() else null, if (wantProps) r.proposals() else null)
                 }
+                failStreak = 0
+                if (props != null) propsAt = System.currentTimeMillis()
                 renderStatus(st)
                 refreshCi()
                 if (tab == 2) refreshLink()
                 chat?.let { renderChat(it) }
                 props?.let { renderProposals(it) }
             } catch (e: LaptopAuthException) { onAuthFailed() }
-            catch (e: IOException) { linkText.text = "laptop offline: ${e.message ?: "no answer"} · retrying" }
+            catch (e: IOException) { failStreak++; linkText.text = "laptop offline: ${e.message ?: "no answer"} · retrying" }
             finally { inFlight = false }
         }
     }
